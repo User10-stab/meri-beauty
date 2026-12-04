@@ -19,6 +19,10 @@ export default async function VerifyEmailPage({ searchParams }) {
   const token = params?.token || "";
   const deliveryFailed = params?.deliveryFailed === "1";
   const defaultEmail = typeof params?.email === "string" ? params.email : "";
+  // sent=1: just registered, the link is on its way (spam reminder screen).
+  const justSent = params?.sent === "1";
+  // Forwarded to the "back to login" link only — normalized client-side.
+  const callbackUrl = typeof params?.callbackUrl === "string" ? params.callbackUrl : "";
 
   if (token) {
     // Do not consume verification tokens during the GET render: mailbox link
@@ -48,12 +52,22 @@ export default async function VerifyEmailPage({ searchParams }) {
         success: false,
         message: "Votre compte a bien été créé, mais l’e-mail de vérification n’a pas pu être envoyé. Vérifiez le service d’e-mail puis demandez un nouveau lien ci-dessous.",
       }
-    : { success: false, message: "Aucun lien de vérification fourni." };
+    : // No token: this is the "check your email / resend the link" page
+      // (reached after signing up or from the login page) — not an error.
+      { success: false, message: null };
 
   // Plain registration tokens have no resumeType — nothing further to do,
   // the form below shows its usual "verified, go sign in" card.
   if (!result.success || !result.resumeType || !result.resumeId) {
-    return <VerifyEmailForm success={result.success} message={result.message} defaultEmail={defaultEmail} />;
+    return (
+      <VerifyEmailForm
+        success={result.success}
+        message={result.message}
+        defaultEmail={defaultEmail}
+        justSent={justSent && !deliveryFailed}
+        callbackUrl={callbackUrl}
+      />
+    );
   }
 
   // Checkout-issued token: verifyEmail() already tried to start payment

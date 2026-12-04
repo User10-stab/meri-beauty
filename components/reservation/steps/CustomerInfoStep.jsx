@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { User, Mail, Phone, Lock, Eye, EyeOff, Loader2, MailCheck, LogIn } from "lucide-react";
 import { toast } from "sonner";
 import { signIn, getSession } from "next-auth/react";
@@ -16,7 +16,7 @@ import { useTranslations } from "next-intl";
 import CardBotanicalSprigs from "@/components/reservation/CardBotanicalSprigs";
 import StepBackArrow from "@/components/reservation/StepBackArrow";
 import { CountrySelect } from "@/components/shared/CountrySelect";
-import { savePendingReservation } from "@/lib/reservation-pending";
+import { savePendingReservation, clearPendingReservation } from "@/lib/reservation-pending";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^[+]?\d[\d\s().-]*$/;
@@ -130,6 +130,13 @@ export default function CustomerInfoStep({ data, updateData, nextStep, prevStep,
   // waiting card explaining the one-click return (no second button).
   const [verificationSent, setVerificationSent] = useState(null);
   const [resending, setResending] = useState(false);
+  // "J'ai confirmé mon e-mail" — continuing from this very tab once the
+  // address is verified (the link may have been opened on another device,
+  // in a mail app's own browser, or in a tab the customer then closed).
+  const [checkingVerified, setCheckingVerified] = useState(false);
+  const [notVerifiedYet, setNotVerifiedYet] = useState(false);
+  const lastAutoCheckRef = useRef(0);
+  const continuingRef = useRef(false);
 
   // Login mode (existing account): email + password only.
   const [loginData, setLoginData] = useState({ email: "", password: "" });
@@ -491,6 +498,98 @@ export default function CustomerInfoStep({ data, updateData, nextStep, prevStep,
     } finally { setResending(false); }
   };
 
+  // Resume the booking from this tab once the address has been confirmed.
+  // This tab still holds the whole reservation and the password the
+  // customer just chose, so nothing has to be re-entered.
+  //  - An existing session for the same address (the link was opened in
+  //    another tab of this browser, which signed them in) is reused as is.
+  //  - Otherwise checkEmailExists (true only for verified, active accounts)
+  //    gates the sign-in, so polling on tab focus never burns the login
+  //    rate-limit bucket while the address is still unconfirmed.
+  // silent = automatic check on tab focus: no message when not verified yet.
+  const continueAfterVerification = useCallback(
+    async ({ silent = false } = {}) => {
+      const email = verificationSent?.email?.trim().toLowerCase();
+      if (!email || continuingRef.current) return;
+      continuingRef.current = true;
+      if (!silent) {
+        setCheckingVerified(true);
+        setNotVerifiedYet(false);
+        setFormError(null);
+      }
+      try {
+        let session = await getSession().catch(() => null);
+        if (session?.user?.email?.toLowerCase() !== email) {
+          const { exists } = await checkEmailExists(email).catch(() => ({ exists: false }));
+          if (!exists) {
+            if (!silent) setNotVerifiedYet(true);
+            return;
+          }
+          const res = await signIn("credentials", {
+            email,
+            password: formData.password,
+            redirect: false,
+          });
+          if (res?.error) {
+            // Verified, but the sign-in itself failed (rate limit, password
+            // changed meanwhile…): send them to the login form of this step.
+            if (!silent) {
+              setVerificationSent(null);
+              setLoginData({ email, password: "" });
+              setMode("login");
+            }
+            return;
+          }
+          session = await getSession().catch(() => null);
+        }
+        const user = session?.user;
+        const safeCustomerInfo = { ...formData };
+        delete safeCustomerInfo.password;
+        updateData({
+          customerInfo: {
+            ...safeCustomerInfo,
+            fullName: user?.fullName ?? safeCustomerInfo.fullName,
+            email: user?.email ?? email,
+            phone: user?.phone ?? safeCustomerInfo.phone,
+          },
+          notes: data.notes ?? "",
+        });
+        // The booking continues here — drop the snapshot kept for the
+        // one-click email return so it cannot be restored a second time.
+        clearPendingReservation();
+        toast.success(t("customer.resumeSuccess"));
+        nextStep();
+      } catch (err) {
+        console.error("[CustomerInfoStep] continueAfterVerification failed:", err);
+        if (!silent) setFormError(t("customer.genericError"));
+      } finally {
+        continuingRef.current = false;
+        if (!silent) setCheckingVerified(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [verificationSent, formData, data.notes]
+  );
+
+  // Coming back to this tab after clicking the link in the email: check
+  // automatically, at most every 5 s, so the customer simply carries on.
+  useEffect(() => {
+    if (!verificationSent?.email) return;
+    const onReturn = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastAutoCheckRef.current < 5000) return;
+      lastAutoCheckRef.current = now;
+      continueAfterVerification({ silent: true });
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [verificationSent, continueAfterVerification]);
+
   // Waiting for the one-click verification: explain the handoff instead of
   // leaving a bare toast behind.
   if (verificationSent) {
@@ -513,13 +612,33 @@ export default function CustomerInfoStep({ data, updateData, nextStep, prevStep,
           <p className="text-sm leading-relaxed text-[#6f6a64]">
             {t("customer.verifyEmailInstructions")}
           </p>
+          <p className="rounded-lg bg-white/80 px-3 py-2 text-[13px] leading-relaxed text-[#2F3A2E]">
+            {t("customer.verifyEmailSpamHint")}
+          </p>
+          {notVerifiedYet && (
+            <p role="status" className="text-[13px] leading-relaxed text-[#a35a3a]">
+              {t("customer.notVerifiedYet")}
+            </p>
+          )}
           <FormError message={formError} />
           <div className="flex flex-col gap-2 pt-1">
             <button
               type="button"
+              onClick={() => continueAfterVerification()}
+              disabled={checkingVerified}
+              className={`w-full rounded-full px-5 py-2.5 text-[13px] font-medium text-white transition-all ${checkingVerified ? "cursor-not-allowed bg-[#ede5d8] text-white/70" : "bg-[#2F3A2E] hover:bg-[#3d4d3c] hover:shadow-md"}`}
+            >
+              {checkingVerified ? (
+                <span className="flex items-center justify-center gap-2"><Loader2 size={16} className="animate-spin" />{t("customer.checkingVerified")}</span>
+              ) : (
+                t("customer.continueAfterVerify")
+              )}
+            </button>
+            <button
+              type="button"
               onClick={handleResend}
               disabled={resending}
-              className={`w-full rounded-full px-5 py-2.5 text-[13px] font-medium text-white transition-all ${resending ? "cursor-not-allowed bg-[#ede5d8] text-white/70" : "bg-[#b89664] hover:bg-[#a38353] hover:shadow-md"}`}
+              className={`w-full rounded-full border px-5 py-2.5 text-[13px] font-medium transition-all ${resending ? "cursor-not-allowed border-[#ede5d8] bg-[#ede5d8] text-white/70" : "border-[#b89664] bg-[#b89664] text-white hover:bg-[#a38353] hover:shadow-md"}`}
             >
               {resending ? (
                 <span className="flex items-center justify-center gap-2"><Loader2 size={16} className="animate-spin" />{t("customer.resendSending")}</span>

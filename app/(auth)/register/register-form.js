@@ -196,19 +196,22 @@ export default function RegisterForm() {
       }
       setServerSuccess(response.message);
 
-      // Build the login URL, carrying the callbackUrl and pre-filling the
-      // email so the user doesn't have to type it again.
-      const loginParams = new URLSearchParams();
-      if (data.email) loginParams.set("email", data.email);
-      if (callbackUrl) loginParams.set("callbackUrl", callbackUrl);
-      const loginHref = `/login${loginParams.toString() ? `?${loginParams.toString()}` : ""}`;
+      // Both destinations carry the email (prefilled resend + login link) and
+      // the callbackUrl, which the verify-email page threads into its
+      // "back to login" link so the return path survives the detour.
       const verificationParams = new URLSearchParams({
         deliveryFailed: "1",
         email: data.email,
       });
+      if (callbackUrl) verificationParams.set("callbackUrl", callbackUrl);
+      // Success: land on a "check your inbox — and your spam folder" page
+      // (with resend) rather than straight on the login form, where people
+      // tried to sign in before confirming and hit a dead end.
+      const sentParams = new URLSearchParams({ sent: "1", email: data.email });
+      if (callbackUrl) sentParams.set("callbackUrl", callbackUrl);
       const nextHref = response.emailDeliveryFailed
         ? `/verify-email?${verificationParams.toString()}`
-        : loginHref;
+        : `/verify-email?${sentParams.toString()}`;
 
       // Short delay so the toast is visible before navigating
       setTimeout(() => router.push(nextHref), 2000);

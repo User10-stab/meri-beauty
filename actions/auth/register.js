@@ -14,7 +14,9 @@ import { buildVerifyEmailUrl } from "@/lib/verify-email-link";
 import { trackExistingProspect } from "@/lib/prospects/track-prospect";
 
 const BCRYPT_SALT_ROUNDS = 12;
-const TOKEN_EXPIRY_MINUTES = 15;
+// 24 h, like the resend and reservation links: the email often sits in spam
+// for a while before the customer finds it.
+const TOKEN_EXPIRY_MINUTES = 24 * 60;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 3;
 

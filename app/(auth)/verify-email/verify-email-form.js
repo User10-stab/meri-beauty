@@ -23,6 +23,8 @@ export default function VerifyEmailForm({
   defaultEmail = "",
   verificationToken = "",
   autoVerify = false,
+  justSent = false,
+  callbackUrl = "",
 }) {
   const [isLoading, setIsLoading] = useState(false);
   const [serverError, setServerError] = useState(null);
@@ -54,16 +56,27 @@ export default function VerifyEmailForm({
   // the form page (with the pending request still in localStorage).
   const [loginHref, setLoginHref] = useState("/login");
   useEffect(() => {
+    const params = new URLSearchParams();
+    if (defaultEmail) params.set("email", defaultEmail);
     try {
-      const returnUrl = localStorage.getItem("pendingRentalReturnUrl");
-      const callbackUrl = normalizeCallbackUrl(returnUrl, "", window.location.origin);
-      if (callbackUrl) {
-        setLoginHref(`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`);
+      // An explicit ?callbackUrl= (forwarded from register/login) wins over
+      // the rental-request fallback kept in localStorage.
+      let returnUrl = callbackUrl;
+      if (!returnUrl) {
+        try {
+          returnUrl = localStorage.getItem("pendingRentalReturnUrl");
+        } catch {
+          returnUrl = "";
+        }
       }
+      const safe = normalizeCallbackUrl(returnUrl, "", window.location.origin);
+      if (safe) params.set("callbackUrl", safe);
     } catch {
-      // localStorage unavailable (private browsing edge case) — /login is fine
+      // Unusable return path — /login alone is fine.
     }
-  }, []);
+    const query = params.toString();
+    setLoginHref(`/login${query ? `?${query}` : ""}`);
+  }, [callbackUrl, defaultEmail]);
 
   // Checkout-issued token that verified successfully and already has a
   // Stripe/success URL ready — leave immediately rather than making the
@@ -470,10 +483,27 @@ export default function VerifyEmailForm({
             <Sparkles className="h-6 w-6" />
           </div>
           <h2 className="text-3xl font-extrabold tracking-tight text-[#2F3A2E] dark:text-[#a8c4a2] font-serif">
-            Confirmez votre adresse e-mail
+            {justSent ? "Vérifiez votre boîte mail" : "Confirmez votre adresse e-mail"}
           </h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Saisissez votre adresse e-mail pour recevoir un nouveau lien de vérification
+            {justSent && defaultEmail ? (
+              <>
+                Votre compte est créé. Nous avons envoyé un lien de confirmation à{" "}
+                <strong className="text-[#2F3A2E] dark:text-[#a8c4a2]">{defaultEmail}</strong>. Cliquez dessus pour
+                activer votre compte.
+              </>
+            ) : (
+              "Saisissez votre adresse e-mail pour recevoir un nouveau lien de vérification"
+            )}
+          </p>
+        </div>
+
+        <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 dark:bg-amber-950/30 dark:border-amber-900/50 dark:text-amber-200 text-sm">
+          <Mail className="h-5 w-5 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            Vous ne trouvez pas l&apos;e-mail ? Regardez dans vos <strong>spams</strong> ou{" "}
+            <strong>courriers indésirables</strong> (expéditeur : Meri Beauty). Le lien est valable 24 h.
+            {justSent ? " Toujours rien ? Renvoyez-le ci-dessous." : ""}
           </p>
         </div>
 

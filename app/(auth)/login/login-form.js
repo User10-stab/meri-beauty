@@ -18,11 +18,17 @@ export default function LoginForm() {
     typeof window !== "undefined" ? window.location.origin : null
   );
   const prefillEmail = searchParams.get("email") || "";
+  // Set when the account exists but its address is not confirmed yet: the
+  // verification email very often lands in spam, so offer a fresh link
+  // right here instead of leaving the customer stuck on an error.
+  const [unverifiedEmail, setUnverifiedEmail] = useState(null);
 
   const onSubmit = async (data) => {
+    setUnverifiedEmail(null);
     const response = await loginUser(data);
 
     if (!response.success) {
+      if (response.emailNotVerified) setUnverifiedEmail(String(data.email ?? "").trim());
       return response; // Return to AuthForm to display error banner
     }
 
@@ -89,6 +95,21 @@ export default function LoginForm() {
       footerLinkHref={registerHref}
       footerLinkText="Créer un compte"
       extraElements={() => (
+        <>
+        {unverifiedEmail && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+            <p className="leading-relaxed">
+              Vous n&apos;avez pas reçu l&apos;e-mail ? Regardez dans vos <strong>spams</strong> ou{" "}
+              <strong>courriers indésirables</strong>, ou demandez un nouveau lien.
+            </p>
+            <Link
+              href={`/verify-email?email=${encodeURIComponent(unverifiedEmail)}${callbackUrl ? `&callbackUrl=${encodeURIComponent(callbackUrl)}` : ""}`}
+              className="mt-2 inline-block font-semibold text-[#2F3A2E] underline underline-offset-2 hover:text-[#3d4d3c] dark:text-[#a8c4a2]"
+            >
+              Renvoyer le lien de vérification
+            </Link>
+          </div>
+        )}
         <div className="flex items-center justify-between">
           <div />
 
@@ -101,6 +122,7 @@ export default function LoginForm() {
             </Link>
           </div>
         </div>
+        </>
       )}
     />
   );

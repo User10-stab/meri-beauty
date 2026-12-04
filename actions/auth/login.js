@@ -75,7 +75,8 @@ export async function loginUser(input) {
         if (!user.emailVerified) {
           return {
             success: false,
-            message: "Veuillez confirmer votre adresse e-mail avant de vous connecter. Le lien de vérification se trouve dans votre boîte de réception.",
+            message: "Veuillez confirmer votre adresse e-mail avant de vous connecter. Le lien de vérification vous a été envoyé par e-mail : pensez à regarder dans vos spams ou courriers indésirables.",
+            emailNotVerified: true,
           };
         }
       }

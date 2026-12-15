@@ -37,7 +37,13 @@ export function GestionDocument({ report }) {
   const comparison = summary.periodComparison;
 
   const kpis = [
-    { label: "Chiffre d'affaires TTC", value: money(summary.revenueTtc), note: "Encaissé, TVA comprise" },
+    {
+      label: "Chiffre d'affaires TTC",
+      value: money(summary.revenueTtc),
+      note: report.revenueOrigins
+        ? `Caisse ${money(report.revenueOrigins.caisse.ttc)} · Recettes ${money(report.revenueOrigins.recettes.ttc)} · Factures ${money(report.revenueOrigins.factures.ttc)}`
+        : "Encaissé, TVA comprise",
+    },
     { label: "TVA reçue sur les ventes", value: money(summary.revenueVat), note: "Remboursements déduits" },
     { label: "Chiffre d'affaires HT", value: money(summary.revenueHt) },
     { label: "Coût des produits vendus", value: money(summary.costHt) },
@@ -91,20 +97,11 @@ export function GestionDocument({ report }) {
 
         {comparison && (
           <>
-            <SectionTitle>Synthèse TVA</SectionTitle>
+            <SectionTitle>TVA</SectionTitle>
             <Kpis items={[
               { label: "TVA reçue sur les ventes", value: money(summary.revenueVat) },
-              { label: "TVA fournisseurs", value: money(comparison.supplierVat), note: "Achats de stock et charges réelles" },
-              { label: "TVA récupérable confirmée", value: money(comparison.recoverableVat) },
-              { label: "Solde TVA estimé", value: money(comparison.estimatedVatBalance), note: `${money(comparison.unconfirmedVat)} de TVA à confirmer` },
-            ]} />
-
-            <SectionTitle>Écart de gestion (HT)</SectionTitle>
-            <Kpis items={[
-              { label: "Ventes HT", value: money(summary.revenueHt) },
-              { label: "Achats de stock fournisseurs HT", value: money(-summary.stockPurchasesHt) },
-              { label: "Charges estimées HT", value: money(-summary.chargesEstimatedHt) },
-              { label: "Écart HT", value: money(comparison.differenceHt), color: tint(comparison.differenceHt) },
+              { label: "TVA fournisseurs", value: money(-comparison.supplierVat) },
+              { label: "Solde TVA", value: money(comparison.vatBalance) },
             ]} />
           </>
         )}

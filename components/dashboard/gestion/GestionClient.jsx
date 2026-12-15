@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -29,7 +29,6 @@ import { useConfirm } from "@/components/ConfirmProvider";
 import { deleteSalonExpense, setVariantCostPrice } from "@/actions/dashboard/gestion";
 import { SalonExpenseModal } from "@/components/dashboard/gestion/SalonExpenseModal";
 import { formatClientCount } from "@/lib/gestion/top-clients";
-import { RevenueSourcesPanel } from "@/components/dashboard/gestion/RevenueSourcesPanel";
 
 function formatEuro(value) {
   // `+ 0` turns a negated zero (−0, from "−charges" when there are none) into 0.
@@ -121,23 +120,16 @@ function downloadGestionCsv(data) {
     ["Bénéfice net", summary.netProfitHt ?? ""],
     ...(comparison ? [
       [],
-      ["Synthèse TVA", "Montant (€)"],
+      ["TVA", "Montant (€)"],
       ["TVA reçue sur les ventes", summary.revenueVat],
-      ["TVA fournisseurs", comparison.supplierVat],
-      ["TVA récupérable confirmée", comparison.recoverableVat],
-      ["TVA à confirmer", comparison.unconfirmedVat],
-      ["Solde TVA estimé", comparison.estimatedVatBalance],
-      [],
-      ["Écart de gestion (HT)", "Montant (€)"],
-      ["Ventes HT", summary.revenueHt],
-      ["Achats de stock fournisseurs HT", -summary.stockPurchasesHt],
-      ["Charges estimées HT", -summary.chargesEstimatedHt],
-      ["Écart HT", comparison.differenceHt],
+      ["TVA fournisseurs", -comparison.supplierVat],
+      ["Solde TVA", comparison.vatBalance],
     ] : []),
     [],
-    ["Origine du CA (TTC)", "Livre de recettes (sans facture)", "Factures", "Total"],
-    ...(data.revenueSources?.lines ?? []).map((l) => [l.label, l.recettes.ttc, l.factures.ttc, l.total.ttc]),
-    ["Total", data.revenueSources?.recettes.ttc ?? "", data.revenueSources?.factures.ttc ?? "", summary.revenueTtc],
+    ["Origine du CA", "TTC (€)"],
+    ["Caisse", data.revenueOrigins?.caisse.ttc ?? ""],
+    ["Recettes", data.revenueOrigins?.recettes.ttc ?? ""],
+    ["Factures", data.revenueOrigins?.factures.ttc ?? ""],
     [],
     ["Par catégorie", "Écritures", "CA HT (€)", "Coût produits (€)", "Marge brute (€)", "Taux (%)"],
     ...categories.map((c) => [c.label, c.count, c.revenueHt, c.costHt, c.marginHt, c.marginRate ?? ""]),
@@ -206,19 +198,12 @@ export function GestionClient({ data }) {
   const [isRefreshing, startRefresh] = useTransition();
   const [modal, setModal] = useState({ open: false, expense: null });
   const [showCashExpenses, setShowCashExpenses] = useState(false);
-  const [showRevenueSources, setShowRevenueSources] = useState(false);
-
-  // The panel opens under BOTH columns of the Résultat card — below the tall
-  // « Meilleurs clients » list, off-screen — so bring it into view, or the
-  // click looks like it did nothing.
-  useEffect(() => {
-    if (!showRevenueSources) return;
-    document.getElementById("gestion-revenue-sources")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [showRevenueSources]);
 
   const { filters, summary, categories, months, expenses, cashExpenses, truncated, topClients } = data;
   const isWholeSalon = filters.category === "ALL";
   const comparison = summary.periodComparison;
+  const origins = data.revenueOrigins;
+  const period = new URLSearchParams({ from: filters.from, to: filters.to }).toString();
   // Excel / PDF are re-built server-side for exactly the period and category on screen.
   const topBy = filters.topBy === "count" ? "count" : "amount";
   const exportQuery = new URLSearchParams({ from: filters.from, to: filters.to, category: filters.category, topBy }).toString();
@@ -322,37 +307,14 @@ export function GestionClient({ data }) {
         <dl className="mt-5 grid grid-cols-1 gap-y-1.5 text-sm sm:max-w-md">
           {/* From what clients paid (TTC) down to the HT base the margin is
               computed on: the TVA is the State's money, not the salon's. */}
-          <div className="-mx-2 rounded-md px-2 py-0.5 transition-colors hover:bg-gray-50 dark:hover:bg-dark-2 print:hidden">
-            <div className="flex items-baseline justify-between gap-6 text-gray-600 dark:text-dark-6">
-              <dt>
-                <button
-                  type="button"
-                  onClick={() => setShowRevenueSources((open) => !open)}
-                  aria-expanded={showRevenueSources}
-                  aria-controls="gestion-revenue-sources"
-                  className="flex items-center gap-1 text-left hover:text-dark dark:hover:text-white"
-                >
-                  <ChevronRight
-                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${showRevenueSources ? "rotate-90" : ""}`}
-                    strokeWidth={2.5}
-                  />
-                  Chiffre d&apos;affaires TTC (encaissé)
-                  <span className="text-xs font-normal text-primary">{showRevenueSources ? "masquer" : "détail"}</span>
-                </button>
-              </dt>
-              <dd className="tabular-nums">{formatEuro(summary.revenueTtc)}</dd>
+          <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
+          {origins && (
+            <div className="ml-1 space-y-1 border-l-2 border-stroke pb-1 pl-3 dark:border-dark-3">
+              <OriginLine label="Caisse" origin={origins.caisse} href={`/dashboard/boutique/caisse?${period}`} />
+              <OriginLine label="Recettes" origin={origins.recettes} href={`/dashboard/livre-de-recettes?${period}`} />
+              <OriginLine label="Factures" origin={origins.factures} href={`/dashboard/factures?${period}`} />
             </div>
-            {data.revenueSources?.lines?.length > 0 && (
-              <dd className="pl-[18px] text-xs text-gray-400">
-                {data.revenueSources.lines
-                  .map((line) => `${line.label} ${formatEuro(line.total.ttc)}`)
-                  .join(" · ")}
-              </dd>
-            )}
-          </div>
-          <div className="hidden print:block">
-            <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
-          </div>
+          )}
           <BreakdownLine label="TVA reçue sur les ventes" value={-summary.revenueVat} />
           <BreakdownLine label="Chiffre d'affaires HT" value={summary.revenueHt} strong />
           <BreakdownLine label="Coût d'achat des produits vendus" value={-summary.costHt} />
@@ -374,70 +336,21 @@ export function GestionClient({ data }) {
             </div>
           )}
         </dl>
+
+        {comparison && (
+          <div className="mt-6 sm:max-w-md">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-dark-6">TVA</p>
+            <dl className="mt-2 grid grid-cols-1 gap-y-1.5 text-sm">
+              <BreakdownLine label="TVA reçue sur les ventes" value={summary.revenueVat} />
+              <BreakdownLine label="TVA fournisseurs" value={-comparison.supplierVat} />
+              <BreakdownLine label="Solde TVA" value={comparison.vatBalance} strong tone={false} />
+            </dl>
+          </div>
+        )}
         </div>
 
         <TopClients groups={topClients ?? []} topBy={topBy} onTopByChange={changeTopBy} pending={isRefreshing} />
-
-        {/* Full card width, under both columns: the left one is too narrow for the table. */}
-        {showRevenueSources && (
-          <div
-            id="gestion-revenue-sources"
-            className="min-w-0 border-t border-stroke pt-5 dark:border-dark-3 lg:col-span-2 print:hidden"
-          >
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-dark dark:text-white">
-                D&apos;où vient le chiffre d&apos;affaires · {formatEuro(summary.revenueTtc)} TTC
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowRevenueSources(false);
-                  document.querySelector('[aria-controls="gestion-revenue-sources"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
-                }}
-                className="text-xs font-semibold text-primary hover:underline"
-              >
-                Fermer le détail
-              </button>
-            </div>
-            <RevenueSourcesPanel
-              sources={data.revenueSources}
-              filters={filters}
-              revenueTtc={summary.revenueTtc}
-            />
-          </div>
-        )}
       </div>
-
-      {comparison ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 print:grid-cols-2">
-          <Section title="Synthèse TVA" subtitle="Ventes encaissées, achats de stock et charges réelles de la période.">
-            <div className="space-y-2 px-6 py-4 text-sm print:px-0">
-              <dl className="space-y-2">
-                <BreakdownLine label="TVA reçue sur les ventes" value={summary.revenueVat} />
-                <BreakdownLine label="TVA fournisseurs" value={comparison.supplierVat} />
-                <BreakdownLine label="TVA récupérable confirmée" value={-comparison.recoverableVat} />
-                <BreakdownLine label="Solde TVA estimé" value={comparison.estimatedVatBalance} strong tone={false} />
-              </dl>
-              <p className="text-xs text-gray-500 dark:text-dark-6">
-                TVA reçue moins TVA récupérable confirmée.
-                {comparison.unconfirmedVat > 0 && ` ${formatEuro(comparison.unconfirmedVat)} de TVA fournisseur à confirmer dans les charges.`}
-              </p>
-            </div>
-          </Section>
-          <Section title="Écart de gestion (HT)" subtitle="Ventes − achats fournisseurs − charges estimées.">
-            <dl className="space-y-2 px-6 py-4 text-sm print:px-0">
-              <BreakdownLine label="Ventes HT" value={summary.revenueHt} />
-              <BreakdownLine label="Achats de stock fournisseurs HT" value={-summary.stockPurchasesHt} />
-              <BreakdownLine label="Charges estimées HT" value={-summary.chargesEstimatedHt} />
-              <BreakdownLine label="Écart HT" value={comparison.differenceHt} strong />
-            </dl>
-          </Section>
-        </div>
-      ) : (
-        <p className="text-sm text-gray-500 dark:text-dark-6">
-          Choisissez « Toutes les catégories » pour afficher le solde TVA et l’écart de gestion HT du salon.
-        </p>
-      )}
 
       {/* ── Summary cards ─────────────────────────────────────────────────── */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4 print:gap-2">
@@ -599,134 +512,45 @@ export function GestionClient({ data }) {
         {expenses.length === 0 ? (
           <Empty>Aucune charge sur cette période. Ajoutez le loyer, l&apos;électricité, l&apos;eau, internet…</Empty>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Type</TableHead>
-                <TableHead>Libellé</TableHead>
-                <TableHead>Date / période</TableHead>
-                <TableHead className="text-right">Montant TTC</TableHead>
-                <TableHead className="text-right">TVA</TableHead>
-                <TableHead className="text-right">Sur la période (HT)</TableHead>
-                <TableHead className="w-20 print:hidden" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {expenses.map((expense) => (
-                <TableRow key={expense.id}>
-                  <TableCell className="whitespace-nowrap font-medium">{expense.categoryLabel}</TableCell>
-                  <TableCell className="max-w-[280px]">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate">{expense.label}</span>
-                      <KindBadge kind={expense.kind} />
-                    </span>
-                    {expense.supplierName && (
-                      <span className="block truncate text-xs text-gray-500 dark:text-dark-6">
-                        Fournisseur : {expense.supplierName}
-                      </span>
-                    )}
-                    {expense.note && <span className="block truncate text-xs text-gray-400">{expense.note}</span>}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1.5">
-                      {expense.isRecurring && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(47,58,46,0.08)] px-2 py-0.5 text-[11px] font-semibold text-[#2f3a2e] dark:bg-[#FFFFFF1A] dark:text-white">
-                          <Repeat size={11} />
-                          Mensuel
-                        </span>
-                      )}
-                      {describePeriod(expense)}
-                    </span>
-                    {expense.dueDate && (
-                      <span className="block text-xs text-gray-500 dark:text-dark-6">
-                        Échéance {formatDate(expense.dueDate)}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatEuro(expense.amountTtc)}
-                    {expense.isRecurring && <span className="text-xs text-gray-400"> /mois</span>}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatRate(expense.vatRate)}
-                    {expense.kind !== "ESTIMATE" && expense.vatRate > 0 && (
-                      <span className="block text-xs text-gray-500 dark:text-dark-6">
-                        {expense.vatDeductionRate == null ? "À confirmer" : `${formatRate(expense.vatDeductionRate)} récupérable`}
-                      </span>
-                    )}
-                  </TableCell>
-                  {expense.deductible ? (
-                    <TableCell className={`text-right font-semibold tabular-nums ${NEGATIVE}`}>
-                      −{formatEuro(expense.periodAmountHt)}
-                    </TableCell>
-                  ) : (
-                    // A stock purchase is not subtracted: plain grey, no minus.
-                    <TableCell className="text-right tabular-nums text-gray-400" title="Non déduit du bénéfice">
-                      {formatEuro(expense.periodAmountHt)}
-                    </TableCell>
-                  )}
-                  <TableCell className="print:hidden">
-                    <div className="flex justify-end gap-1">
-                      <IconButton label="Modifier" onClick={() => setModal({ open: true, expense })}>
-                        <Pencil size={15} />
-                      </IconButton>
-                      <IconButton label="Supprimer" danger onClick={() => handleDelete(expense)}>
-                        <Trash2 size={15} />
-                      </IconButton>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-              <TableRow className="border-t-2 border-stroke bg-neutral-50 dark:border-dark-3 dark:bg-dark-2">
-                <TableCell colSpan={5}>
-                  <span className="inline-flex items-center gap-2">
-                    Charges exactes <KindBadge kind="EXACT" />
-                  </span>
-                </TableCell>
-                <TableCell className={`text-right tabular-nums ${summary.chargesExactHt ? NEGATIVE : ""}`}>
-                  {summary.chargesExactHt ? "−" : ""}
-                  {formatEuro(summary.chargesExactHt)}
-                </TableCell>
-                <TableCell className="print:hidden" />
-              </TableRow>
-              <TableRow className="bg-neutral-50 dark:bg-dark-2">
-                <TableCell colSpan={5}>
-                  <span className="inline-flex items-center gap-2">
-                    Charges estimées <KindBadge kind="ESTIMATE" />
-                  </span>
-                </TableCell>
-                <TableCell className={`text-right tabular-nums ${summary.chargesEstimatedHt ? NEGATIVE : ""}`}>
-                  {summary.chargesEstimatedHt ? "−" : ""}
-                  {formatEuro(summary.chargesEstimatedHt)}
-                </TableCell>
-                <TableCell className="print:hidden" />
-              </TableRow>
-              <TableRow className="border-t border-stroke bg-neutral-50 font-semibold dark:border-dark-3 dark:bg-dark-2">
-                <TableCell colSpan={5}>Total des charges sur la période</TableCell>
-                <TableCell className={`text-right tabular-nums ${summary.chargesHt ? NEGATIVE : ""}`}>
-                  {summary.chargesHt ? "−" : ""}
-                  {formatEuro(summary.chargesHt)}
-                </TableCell>
-                <TableCell className="print:hidden" />
-              </TableRow>
-              {summary.stockPurchasesHt > 0 && (
-                <TableRow className="bg-sky-50/60 dark:bg-sky-500/5">
-                  <TableCell colSpan={5}>
-                    <span className="inline-flex items-center gap-2">
-                      Achats de stock <KindBadge kind="STOCK_PURCHASE" />
-                    </span>
-                    <span className="block text-xs text-gray-500 dark:text-dark-6">
-                      Pour information — non déduits : déjà comptés dans le coût des produits vendus.
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums text-gray-500 dark:text-dark-6">
-                    {formatEuro(summary.stockPurchasesHt)}
-                  </TableCell>
-                  <TableCell className="print:hidden" />
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
+          <>
+            <ExpenseTable
+              title="Charges exactes"
+              kind="EXACT"
+              expenses={expenses.filter((e) => e.kind !== "ESTIMATE" && e.kind !== "STOCK_PURCHASE")}
+              total={summary.chargesExactHt}
+              emptyText="Aucune charge exacte sur cette période."
+              onEdit={(expense) => setModal({ open: true, expense })}
+              onDelete={handleDelete}
+            />
+            <ExpenseTable
+              title="Charges estimées"
+              kind="ESTIMATE"
+              expenses={expenses.filter((e) => e.kind === "ESTIMATE")}
+              total={summary.chargesEstimatedHt}
+              emptyText="Aucune charge estimée sur cette période."
+              onEdit={(expense) => setModal({ open: true, expense })}
+              onDelete={handleDelete}
+            />
+            {expenses.some((e) => e.kind === "STOCK_PURCHASE") && (
+              // Older « Achat de stock » entries (no longer offered): listed so they can be edited or deleted, never deducted.
+              <ExpenseTable
+                title="Achats de stock (anciennes saisies, non déduites)"
+                kind="STOCK_PURCHASE"
+                expenses={expenses.filter((e) => e.kind === "STOCK_PURCHASE")}
+                total={summary.stockPurchasesHt}
+                deducted={false}
+                onEdit={(expense) => setModal({ open: true, expense })}
+                onDelete={handleDelete}
+              />
+            )}
+            <div className="flex items-center justify-between border-t-2 border-stroke bg-neutral-50 px-6 py-4 font-bold text-dark dark:border-dark-3 dark:bg-dark-2 dark:text-white">
+              <span>Total des charges (exactes + estimées)</span>
+              <span className={`tabular-nums ${summary.chargesHt ? NEGATIVE : ""}`}>
+                {summary.chargesHt ? "−" : ""}
+                {formatEuro(summary.chargesHt)}
+              </span>
+            </div>
+          </>
         )}
       </Section>
 
@@ -1002,6 +826,133 @@ function BreakdownLine({ label, value, strong = false, hint = null, tone = true 
         {hint && <span className="ml-1.5 text-xs font-normal text-gray-400">({hint})</span>}
       </dt>
       <dd className={`shrink-0 tabular-nums ${strong && tone ? signTint(value) : ""}`}>{value == null ? "—" : formatEuro(value)}</dd>
+    </div>
+  );
+}
+
+/** One of Caisse / Recettes / Factures under the CA — each payment is in exactly one. */
+function OriginLine({ label, origin, href }) {
+  const showMethods = origin.methods.length > 1 || (origin.methods.length === 1 && label !== "Caisse");
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-6 text-gray-600 dark:text-dark-6">
+        <dt>
+          <Link href={href} className="hover:text-primary hover:underline">
+            {label}
+          </Link>
+        </dt>
+        <dd className="shrink-0 tabular-nums">{formatEuro(origin.ttc)}</dd>
+      </div>
+      {showMethods && (
+        <dd className="text-xs text-gray-400">
+          {origin.methods.map((m) => `${m.label} ${formatEuro(m.ttc)}`).join(" · ")}
+        </dd>
+      )}
+    </div>
+  );
+}
+
+/** One kind of salon charge (exactes / estimées) as its own table, closed by its total. */
+function ExpenseTable({ title, kind, expenses, total, emptyText, deducted = true, onEdit, onDelete }) {
+  return (
+    <div className="border-b border-stroke last:border-b-0 dark:border-dark-3">
+      <h3 className="flex items-center gap-2 px-6 pb-1 pt-4 text-sm font-bold text-dark dark:text-white">
+        {title} <KindBadge kind={kind} />
+        <span className="font-normal text-gray-400">({expenses.length})</span>
+      </h3>
+      {expenses.length === 0 ? (
+        <p className="px-6 pb-4 pt-1 text-sm text-gray-400">{emptyText}</p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Type</TableHead>
+              <TableHead>Libellé</TableHead>
+              <TableHead>Date / période</TableHead>
+              <TableHead className="text-right">Montant TTC</TableHead>
+              <TableHead className="text-right">TVA</TableHead>
+              <TableHead className="text-right">Sur la période (HT)</TableHead>
+              <TableHead className="w-20 print:hidden" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {expenses.map((expense) => (
+              <TableRow key={expense.id}>
+                <TableCell className="whitespace-nowrap font-medium">{expense.categoryLabel}</TableCell>
+                <TableCell className="max-w-[280px]">
+                  <span className="block truncate">{expense.label}</span>
+                  {expense.supplierName && (
+                    <span className="block truncate text-xs text-gray-500 dark:text-dark-6">
+                      Fournisseur : {expense.supplierName}
+                    </span>
+                  )}
+                  {expense.note && <span className="block truncate text-xs text-gray-400">{expense.note}</span>}
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1.5">
+                    {expense.isRecurring && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(47,58,46,0.08)] px-2 py-0.5 text-[11px] font-semibold text-[#2f3a2e] dark:bg-[#FFFFFF1A] dark:text-white">
+                        <Repeat size={11} />
+                        Mensuel
+                      </span>
+                    )}
+                    {describePeriod(expense)}
+                  </span>
+                  {expense.dueDate && (
+                    <span className="block text-xs text-gray-500 dark:text-dark-6">
+                      Échéance {formatDate(expense.dueDate)}
+                    </span>
+                  )}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {formatEuro(expense.amountTtc)}
+                  {expense.isRecurring && <span className="text-xs text-gray-400"> /mois</span>}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {formatRate(expense.vatRate)}
+                  {expense.kind !== "ESTIMATE" && expense.vatRate > 0 && (
+                    <span className="block text-xs text-gray-500 dark:text-dark-6">
+                      {expense.vatDeductionRate == null ? "À confirmer" : `${formatRate(expense.vatDeductionRate)} récupérable`}
+                    </span>
+                  )}
+                </TableCell>
+                {expense.deductible ? (
+                  <TableCell className={`text-right font-semibold tabular-nums ${NEGATIVE}`}>
+                    −{formatEuro(expense.periodAmountHt)}
+                  </TableCell>
+                ) : (
+                  // A stock purchase is not subtracted: plain grey, no minus.
+                  <TableCell className="text-right tabular-nums text-gray-400" title="Non déduit du bénéfice">
+                    {formatEuro(expense.periodAmountHt)}
+                  </TableCell>
+                )}
+                <TableCell className="print:hidden">
+                  <div className="flex justify-end gap-1">
+                    <IconButton label="Modifier" onClick={() => onEdit(expense)}>
+                      <Pencil size={15} />
+                    </IconButton>
+                    <IconButton label="Supprimer" danger onClick={() => onDelete(expense)}>
+                      <Trash2 size={15} />
+                    </IconButton>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+            <TableRow className="border-t-2 border-stroke bg-neutral-50 font-semibold dark:border-dark-3 dark:bg-dark-2">
+              <TableCell colSpan={5}>Total {title.split(" (")[0].toLowerCase()}</TableCell>
+              {deducted ? (
+                <TableCell className={`text-right tabular-nums ${total ? NEGATIVE : ""}`}>
+                  {total ? "−" : ""}
+                  {formatEuro(total)}
+                </TableCell>
+              ) : (
+                <TableCell className="text-right tabular-nums text-gray-500 dark:text-dark-6">{formatEuro(total)}</TableCell>
+              )}
+              <TableCell className="print:hidden" />
+            </TableRow>
+          </TableBody>
+        </Table>
+      )}
     </div>
   );
 }

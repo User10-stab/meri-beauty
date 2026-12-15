@@ -323,7 +323,7 @@ describe("buildGestionReport", () => {
 
     expect(summary).toMatchObject({ revenueHt: 900, revenueVat: 189, stockPurchasesHt: 200, chargesEstimatedHt: 50 });
     expect(summary.periodComparison).toEqual({
-      supplierVat: 102, recoverableVat: 63, unconfirmedVat: 6, estimatedVatBalance: 126, differenceHt: 650,
+      supplierVat: 102, recoverableVat: 63, unconfirmedVat: 6, estimatedVatBalance: 126, vatBalance: 87, differenceHt: 650,
     });
     expect(expenses.find((entry) => entry.id === "legacy").vatDeductionRate).toBeNull();
     const filtered = await buildGestionReport(client, { ...params, category: "APPOINTMENT" });
@@ -356,6 +356,14 @@ describe("buildGestionReport", () => {
 
     expect(recettes.ttc + factures.ttc).toBeCloseTo(report.summary.revenueTtc, 2);
     expect(report.summary.revenueTtc).toBe(399.3);
+
+    // Résultat card: Caisse / Recettes / Factures, each payment in ONE line only —
+    // the invoiced cash sale is a Facture, not Caisse.
+    const { caisse, recettes: rec, factures: fac } = report.revenueOrigins;
+    expect(caisse).toMatchObject({ ttc: 60.5, count: 1 });
+    expect(rec).toMatchObject({ ttc: 217.8, count: 2 });
+    expect(fac).toMatchObject({ ttc: 121, count: 1 });
+    expect(caisse.ttc + rec.ttc + fac.ttc).toBeCloseTo(report.summary.revenueTtc, 2);
   });
 
   it("puts salon cash taken off the till on its own line, so Espèces ties to the Livre de caisse", async () => {

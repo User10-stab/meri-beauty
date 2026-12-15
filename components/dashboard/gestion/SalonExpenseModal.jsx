@@ -37,10 +37,34 @@ function emptyForm() {
     date: todayInput(),
     startMonth: todayInput().slice(0, 7),
     endMonth: "",
-    isEstimate: false,
+    kind: "EXACT",
+    supplierName: "",
     note: "",
   };
 }
+
+const KIND_OPTIONS = [
+  {
+    value: "EXACT",
+    title: "Montant exact",
+    hint: "Facture ou contrat connu",
+    selectedClass: "border-emerald-500 bg-emerald-50 dark:bg-emerald-500/10",
+  },
+  {
+    value: "ESTIMATE",
+    title: "Montant estimé",
+    hint: "Approximatif, pas sûr",
+    selectedClass: "border-amber-400 bg-amber-50 dark:bg-amber-500/10",
+  },
+  {
+    value: "STOCK_PURCHASE",
+    title: "Achat de stock",
+    hint: "Facture fournisseur (produits)",
+    selectedClass: "border-sky-500 bg-sky-50 dark:bg-sky-500/10",
+  },
+];
+
+const STOCK_PURCHASE_LABEL = "Achat de stock";
 
 const inputClass =
   "mt-1.5 h-9 w-full rounded-lg border border-gray-200 bg-transparent px-3 text-sm text-gray-700 outline-none focus:border-[#2f3a2e] focus:ring-2 focus:ring-[#2f3a2e]/10 dark:border-dark-3 dark:bg-dark-2 dark:text-white";
@@ -79,7 +103,8 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
       date: toDateInput(expense.date),
       startMonth: toMonthInput(expense.date),
       endMonth: expense.endDate ? toMonthInput(expense.endDate) : "",
-      isEstimate: expense.isEstimate === true,
+      kind: expense.kind ?? "EXACT",
+      supplierName: expense.supplierName ?? "",
       note: expense.note ?? "",
     });
   }, [open, expense]);
@@ -99,6 +124,22 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
         category,
         label: labelIsDefault ? SALON_EXPENSE_CATEGORY_LABELS[category] : current.label,
         vatRate: DEFAULT_VAT[category] ?? current.vatRate,
+      };
+    });
+  }
+
+  function changeKind(kind) {
+    setForm((current) => {
+      if (kind !== "STOCK_PURCHASE" || current.kind === "STOCK_PURCHASE") return { ...current, kind };
+      // A stock invoice is a one-off bill under « Autre », usually at 21 %.
+      const labelIsDefault = !current.label || current.label === SALON_EXPENSE_CATEGORY_LABELS[current.category];
+      return {
+        ...current,
+        kind,
+        category: "OTHER",
+        label: labelIsDefault ? STOCK_PURCHASE_LABEL : current.label,
+        vatRate: 21,
+        isRecurring: false,
       };
     });
   }
@@ -214,25 +255,18 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
           </div>
 
           <fieldset>
-            <legend className={labelClass}>Fiabilité du montant</legend>
-            <div className="mt-1.5 grid grid-cols-2 gap-2">
-              {[
-                { value: false, title: "Montant exact", hint: "Facture ou contrat connu" },
-                { value: true, title: "Montant estimé", hint: "Approximatif, pas sûr" },
-              ].map((option) => {
-                const selected = form.isEstimate === option.value;
+            <legend className={labelClass}>Nature de la charge</legend>
+            <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {KIND_OPTIONS.map((option) => {
+                const selected = form.kind === option.value;
                 return (
                   <button
-                    key={String(option.value)}
+                    key={option.value}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => set({ isEstimate: option.value })}
+                    onClick={() => changeKind(option.value)}
                     className={`rounded-lg border px-3 py-2 text-left transition ${
-                      selected
-                        ? option.value
-                          ? "border-amber-400 bg-amber-50 dark:bg-amber-500/10"
-                          : "border-emerald-500 bg-emerald-50 dark:bg-emerald-500/10"
-                        : "border-gray-200 hover:border-gray-300 dark:border-dark-3"
+                      selected ? option.selectedClass : "border-gray-200 hover:border-gray-300 dark:border-dark-3"
                     }`}
                   >
                     <span className="block text-sm font-semibold text-gray-800 dark:text-white">{option.title}</span>
@@ -241,6 +275,29 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
                 );
               })}
             </div>
+            {form.kind === "STOCK_PURCHASE" && (
+              <div className="mt-3 space-y-3">
+                <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:bg-sky-500/10 dark:text-sky-300">
+                  Affiché pour information, mais <strong>pas déduit du bénéfice</strong> : le prix d&apos;achat des
+                  produits est déjà compté dans le « coût des produits vendus » quand ils se vendent.
+                </p>
+                <div>
+                  <label htmlFor="expense-supplier" className={labelClass}>
+                    Fournisseur (optionnel)
+                  </label>
+                  <input
+                    id="expense-supplier"
+                    type="text"
+                    value={form.supplierName}
+                    maxLength={200}
+                    onChange={(event) => set({ supplierName: event.target.value })}
+                    placeholder="Ex. Beauté Pro Distribution"
+                    className={inputClass}
+                  />
+                  {errors.supplierName && <p className="mt-1 text-xs font-medium text-red-600">{errors.supplierName}</p>}
+                </div>
+              </div>
+            )}
           </fieldset>
 
           {preview && (

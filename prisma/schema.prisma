@@ -2592,6 +2592,10 @@ model SalonExpense {
   endDate     DateTime?
   note        String?
 
+  // true = « Estimé »: an approximate amount (provision, guess), shown with
+  // its own subtotal on the Gestion page. false = « Exact »: a real bill/contract.
+  isEstimate Boolean @default(false)
+
   createdById String
   createdBy   User   @relation("SalonExpenseCreatedBy", fields: [createdById], references: [id])
 

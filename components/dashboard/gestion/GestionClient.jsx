@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -29,6 +29,7 @@ import { useConfirm } from "@/components/ConfirmProvider";
 import { deleteSalonExpense, setVariantCostPrice } from "@/actions/dashboard/gestion";
 import { SalonExpenseModal } from "@/components/dashboard/gestion/SalonExpenseModal";
 import { formatClientCount } from "@/lib/gestion/top-clients";
+import { RevenueSourcesPanel } from "@/components/dashboard/gestion/RevenueSourcesPanel";
 
 function formatEuro(value) {
   // `+ 0` turns a negated zero (−0, from "−charges" when there are none) into 0.
@@ -64,6 +65,19 @@ function describePeriod(expense) {
   return expense.endDate ? `${start} → ${formatMonthOf(expense.endDate)}` : `depuis ${start}`;
 }
 
+/** « Exact » (green) or « Estimé » (amber) next to a salon charge. */
+function ReliabilityBadge({ estimate }) {
+  return estimate ? (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+      Estimé
+    </span>
+  ) : (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+      Exact
+    </span>
+  );
+}
+
 function escapeCsv(value) {
   const text = String(value ?? "");
   return /[;"\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
@@ -85,8 +99,14 @@ function downloadGestionCsv(data) {
     ["Coût d'achat des produits vendus", -summary.costHt],
     ["Marge brute", summary.grossMarginHt],
     ["Charges du salon (HT)", -summary.chargesHt],
+    ["  dont exactes", -summary.chargesExactHt],
+    ["  dont estimées", -summary.chargesEstimatedHt],
     ["Dépenses de caisse", -summary.cashExpenses],
     ["Bénéfice net", summary.netProfitHt ?? ""],
+    [],
+    ["Origine du CA (TTC)", "Livre de recettes (sans facture)", "Factures", "Total"],
+    ...(data.revenueSources?.lines ?? []).map((l) => [l.label, l.recettes.ttc, l.factures.ttc, l.total.ttc]),
+    ["Total", data.revenueSources?.recettes.ttc ?? "", data.revenueSources?.factures.ttc ?? "", summary.revenueTtc],
     [],
     ["Par catégorie", "Écritures", "CA HT (€)", "Coût produits (€)", "Marge brute (€)", "Taux (%)"],
     ...categories.map((c) => [c.label, c.count, c.revenueHt, c.costHt, c.marginHt, c.marginRate ?? ""]),
@@ -109,8 +129,16 @@ function downloadGestionCsv(data) {
       m.netProfitHt ?? "",
     ]),
     [],
-    ["Charges du salon", "Type", "Période", "Montant TTC (€)", "TVA (%)", "Sur la période HT (€)"],
-    ...expenses.map((e) => [e.label, e.categoryLabel, describePeriod(e), e.amountTtc, e.vatRate, e.periodAmountHt]),
+    ["Charges du salon", "Type", "Fiabilité", "Période", "Montant TTC (€)", "TVA (%)", "Sur la période HT (€)"],
+    ...expenses.map((e) => [
+      e.label,
+      e.categoryLabel,
+      e.isEstimate ? "Estimé" : "Exact",
+      describePeriod(e),
+      e.amountTtc,
+      e.vatRate,
+      e.periodAmountHt,
+    ]),
     [],
     ["Dépenses de caisse", "Pièce", "Date", "Montant (€)"],
     ...cashExpenses.map((c) => [c.label, c.pieceNumber, formatDate(c.occurredAt), c.amount]),
@@ -145,6 +173,15 @@ export function GestionClient({ data }) {
   const [isRefreshing, startRefresh] = useTransition();
   const [modal, setModal] = useState({ open: false, expense: null });
   const [showCashExpenses, setShowCashExpenses] = useState(false);
+  const [showRevenueSources, setShowRevenueSources] = useState(false);
+
+  // The panel opens under BOTH columns of the Résultat card — below the tall
+  // « Meilleurs clients » list, off-screen — so bring it into view, or the
+  // click looks like it did nothing.
+  useEffect(() => {
+    if (!showRevenueSources) return;
+    document.getElementById("gestion-revenue-sources")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [showRevenueSources]);
 
   const { filters, summary, categories, months, expenses, cashExpenses, truncated, topClients } = data;
   const isWholeSalon = filters.category === "ALL";
@@ -251,7 +288,37 @@ export function GestionClient({ data }) {
         <dl className="mt-5 grid grid-cols-1 gap-y-1.5 text-sm sm:max-w-md">
           {/* From what clients paid (TTC) down to the HT base the margin is
               computed on: the TVA is the State's money, not the salon's. */}
-          <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
+          <div className="-mx-2 rounded-md px-2 py-0.5 transition-colors hover:bg-gray-50 dark:hover:bg-dark-2 print:hidden">
+            <div className="flex items-baseline justify-between gap-6 text-gray-600 dark:text-dark-6">
+              <dt>
+                <button
+                  type="button"
+                  onClick={() => setShowRevenueSources((open) => !open)}
+                  aria-expanded={showRevenueSources}
+                  aria-controls="gestion-revenue-sources"
+                  className="flex items-center gap-1 text-left hover:text-dark dark:hover:text-white"
+                >
+                  <ChevronRight
+                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${showRevenueSources ? "rotate-90" : ""}`}
+                    strokeWidth={2.5}
+                  />
+                  Chiffre d&apos;affaires TTC (encaissé)
+                  <span className="text-xs font-normal text-primary">{showRevenueSources ? "masquer" : "détail"}</span>
+                </button>
+              </dt>
+              <dd className="tabular-nums">{formatEuro(summary.revenueTtc)}</dd>
+            </div>
+            {data.revenueSources?.lines?.length > 0 && (
+              <dd className="pl-[18px] text-xs text-gray-400">
+                {data.revenueSources.lines
+                  .map((line) => `${line.method === "CASH" ? "Espèces" : line.label.split(" (")[0]} ${formatEuro(line.total.ttc)}`)
+                  .join(" · ")}
+              </dd>
+            )}
+          </div>
+          <div className="hidden print:block">
+            <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
+          </div>
           <BreakdownLine label="TVA collectée (reversée à l'État)" value={-summary.revenueVat} />
           <BreakdownLine label="Chiffre d'affaires HT" value={summary.revenueHt} strong />
           <BreakdownLine label="Coût d'achat des produits vendus" value={-summary.costHt} />
@@ -276,6 +343,35 @@ export function GestionClient({ data }) {
         </div>
 
         <TopClients groups={topClients ?? []} topBy={topBy} onTopByChange={changeTopBy} pending={isRefreshing} />
+
+        {/* Full card width, under both columns: the left one is too narrow for the table. */}
+        {showRevenueSources && (
+          <div
+            id="gestion-revenue-sources"
+            className="min-w-0 border-t border-stroke pt-5 dark:border-dark-3 lg:col-span-2 print:hidden"
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-dark dark:text-white">
+                D&apos;où vient le chiffre d&apos;affaires · {formatEuro(summary.revenueTtc)} TTC
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRevenueSources(false);
+                  document.querySelector('[aria-controls="gestion-revenue-sources"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+                }}
+                className="text-xs font-semibold text-primary hover:underline"
+              >
+                Fermer le détail
+              </button>
+            </div>
+            <RevenueSourcesPanel
+              sources={data.revenueSources}
+              filters={filters}
+              revenueTtc={summary.revenueTtc}
+            />
+          </div>
+        )}
       </div>
 
       {/* ── Summary cards ─────────────────────────────────────────────────── */}
@@ -454,8 +550,11 @@ export function GestionClient({ data }) {
               {expenses.map((expense) => (
                 <TableRow key={expense.id}>
                   <TableCell className="whitespace-nowrap font-medium">{expense.categoryLabel}</TableCell>
-                  <TableCell className="max-w-[240px]">
-                    <span className="block truncate">{expense.label}</span>
+                  <TableCell className="max-w-[280px]">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate">{expense.label}</span>
+                      <ReliabilityBadge estimate={expense.isEstimate} />
+                    </span>
                     {expense.note && <span className="block truncate text-xs text-gray-400">{expense.note}</span>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
@@ -488,7 +587,31 @@ export function GestionClient({ data }) {
                   </TableCell>
                 </TableRow>
               ))}
-              <TableRow className="border-t-2 border-stroke bg-neutral-50 font-semibold dark:border-dark-3 dark:bg-dark-2">
+              <TableRow className="border-t-2 border-stroke bg-neutral-50 dark:border-dark-3 dark:bg-dark-2">
+                <TableCell colSpan={5}>
+                  <span className="inline-flex items-center gap-2">
+                    Charges exactes <ReliabilityBadge estimate={false} />
+                  </span>
+                </TableCell>
+                <TableCell className={`text-right tabular-nums ${summary.chargesExactHt ? NEGATIVE : ""}`}>
+                  {summary.chargesExactHt ? "−" : ""}
+                  {formatEuro(summary.chargesExactHt)}
+                </TableCell>
+                <TableCell className="print:hidden" />
+              </TableRow>
+              <TableRow className="bg-neutral-50 dark:bg-dark-2">
+                <TableCell colSpan={5}>
+                  <span className="inline-flex items-center gap-2">
+                    Charges estimées <ReliabilityBadge estimate />
+                  </span>
+                </TableCell>
+                <TableCell className={`text-right tabular-nums ${summary.chargesEstimatedHt ? NEGATIVE : ""}`}>
+                  {summary.chargesEstimatedHt ? "−" : ""}
+                  {formatEuro(summary.chargesEstimatedHt)}
+                </TableCell>
+                <TableCell className="print:hidden" />
+              </TableRow>
+              <TableRow className="border-t border-stroke bg-neutral-50 font-semibold dark:border-dark-3 dark:bg-dark-2">
                 <TableCell colSpan={5}>Total des charges sur la période</TableCell>
                 <TableCell className={`text-right tabular-nums ${NEGATIVE}`}>−{formatEuro(summary.chargesHt)}</TableCell>
                 <TableCell className="print:hidden" />

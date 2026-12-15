@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { X, Loader2 } from "lucide-react";
-import { createSalonExpense, updateSalonExpense } from "@/actions/dashboard/gestion";
+import { FileUp, X, Loader2 } from "lucide-react";
+import { createSalonExpense, readSalonExpenseInvoicePdf, updateSalonExpense } from "@/actions/dashboard/gestion";
 import {
   SALON_EXPENSE_CATEGORIES,
   SALON_EXPENSE_CATEGORY_LABELS,
@@ -35,11 +35,13 @@ function emptyForm() {
     vatRate: DEFAULT_VAT.RENT,
     isRecurring: true,
     date: todayInput(),
+    dueDate: "",
     startMonth: todayInput().slice(0, 7),
     endMonth: "",
     kind: "EXACT",
     supplierName: "",
     note: "",
+    imported: false,
   };
 }
 
@@ -69,6 +71,11 @@ const STOCK_PURCHASE_LABEL = "Achat de stock";
 const inputClass =
   "mt-1.5 h-9 w-full rounded-lg border border-gray-200 bg-transparent px-3 text-sm text-gray-700 outline-none focus:border-[#2f3a2e] focus:ring-2 focus:ring-[#2f3a2e]/10 dark:border-dark-3 dark:bg-dark-2 dark:text-white";
 const labelClass = "text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-dark-6";
+const PDF_REVIEW_MESSAGES = {
+  competing: "Plusieurs totaux TTC ont été trouvés. Vérifiez la facture avant de choisir.",
+  inconsistent: "Les montants relevés ne permettent pas de confirmer le TTC. Vérifiez la facture.",
+  partial: "Certaines pages n’ont pas pu être lues. Vérifiez les montants sur la facture.",
+};
 
 function formatEuro(value) {
   return new Intl.NumberFormat("fr-BE", { style: "currency", currency: "EUR" }).format(value ?? 0);
@@ -79,37 +86,32 @@ function formatEuro(value) {
  * abonnement internet…) is entered once and counts every month until its end
  * month; a one-off bill counts on its date.
  *
- * @param {{ open: boolean, expense: object|null, onClose: () => void, onSaved: () => void }} props
+ * @param {{ expense: object|null, onClose: () => void, onSaved: () => void }} props
  */
-export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
+export function SalonExpenseModal({ expense, onClose, onSaved }) {
   const isEditing = Boolean(expense);
   const [saving, startSaving] = useTransition();
-  const [form, setForm] = useState(emptyForm);
-  const [errors, setErrors] = useState({});
-
-  useEffect(() => {
-    if (!open) return;
-    setErrors({});
-    if (!expense) {
-      setForm(emptyForm());
-      return;
-    }
-    setForm({
+  const [form, setForm] = useState(() => {
+    if (!expense) return emptyForm();
+    return {
       category: expense.category,
       label: expense.label,
       amountTtc: String(expense.amountTtc),
       vatRate: expense.vatRate,
       isRecurring: expense.isRecurring,
       date: toDateInput(expense.date),
+      dueDate: expense.dueDate ? new Date(expense.dueDate).toISOString().slice(0, 10) : "",
       startMonth: toMonthInput(expense.date),
       endMonth: expense.endDate ? toMonthInput(expense.endDate) : "",
       kind: expense.kind ?? "EXACT",
       supplierName: expense.supplierName ?? "",
       note: expense.note ?? "",
-    });
-  }, [open, expense]);
-
-  if (!open) return null;
+      imported: false,
+    };
+  });
+  const [errors, setErrors] = useState({});
+  const [pdf, setPdf] = useState(null);
+  const readingPdf = pdf?.status === "pending";
 
   function set(patch) {
     setForm((current) => ({ ...current, ...patch }));
@@ -123,7 +125,7 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
         ...current,
         category,
         label: labelIsDefault ? SALON_EXPENSE_CATEGORY_LABELS[category] : current.label,
-        vatRate: DEFAULT_VAT[category] ?? current.vatRate,
+        vatRate: current.imported ? current.vatRate : DEFAULT_VAT[category] ?? current.vatRate,
       };
     });
   }
@@ -138,19 +140,65 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
         kind,
         category: "OTHER",
         label: labelIsDefault ? STOCK_PURCHASE_LABEL : current.label,
-        vatRate: 21,
+        vatRate: current.imported ? current.vatRate : 21,
         isRecurring: false,
       };
     });
   }
 
+  async function importInvoice(files) {
+    if (readingPdf || saving || !files?.length) return;
+    if (files.length > 1) {
+      setPdf({ status: "error", message: "Déposez une seule facture à la fois." });
+      return;
+    }
+    const [file] = files;
+    const body = new FormData();
+    body.append("file", file);
+    setPdf({ status: "pending", fileName: file.name });
+    try {
+      const result = await readSalonExpenseInvoicePdf(body);
+      if (!result.success) {
+        setPdf({ status: "error", message: result.message });
+        return;
+      }
+      const { amountTtc, vatRate, supplierName, date, dueDate } = result.data;
+      setForm((current) => {
+        const hasDefaultLabel = current.label === SALON_EXPENSE_CATEGORY_LABELS[current.category];
+        const category = current.category === "RENT" && hasDefaultLabel && current.isRecurring ? "OTHER" : current.category;
+        return {
+          ...current,
+          category,
+          label: hasDefaultLabel ? (supplierName ?? SALON_EXPENSE_CATEGORY_LABELS[category]) : current.label,
+          amountTtc: amountTtc?.replace(".", ",") ?? "",
+          vatRate: vatRate ?? "",
+          supplierName: supplierName ?? "",
+          date: date ?? "",
+          dueDate: dueDate ?? "",
+          isRecurring: false,
+          imported: true,
+        };
+      });
+      setErrors({});
+      const missing = [
+        [amountTtc, "montant TTC"], [vatRate, "TVA"], [supplierName, "fournisseur"],
+        [date, "date de la facture"], [dueDate, "échéance"],
+      ].filter(([value]) => value == null).map(([, field]) => field);
+      setPdf({ status: "ready", fileName: file.name, missing, review: result.review });
+    } catch {
+      setPdf({ status: "error", message: "La lecture du PDF a échoué. Vous pouvez réessayer ou saisir la charge manuellement." });
+    }
+  }
+
   const amount = Number(String(form.amountTtc).replace(",", "."));
-  const preview = Number.isFinite(amount) && amount > 0 ? calculateVatTotals(amount, form.vatRate) : null;
+  const preview = Number.isFinite(amount) && amount > 0 && form.vatRate !== "" ? calculateVatTotals(amount, form.vatRate) : null;
 
   function handleSubmit(event) {
     event.preventDefault();
+    if (saving || readingPdf) return;
     setErrors({});
-    const payload = { ...form, amountTtc: String(form.amountTtc).replace(",", "."), vatRate: Number(form.vatRate) };
+    const payload = { ...form, amountTtc: String(form.amountTtc).replace(",", ".") };
+    delete payload.imported;
     startSaving(async () => {
       const result = isEditing ? await updateSalonExpense(expense.id, payload) : await createSalonExpense(payload);
       if (result.success) {
@@ -171,8 +219,8 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm print:hidden"
       onClick={(event) => event.target === event.currentTarget && onClose()}
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-dark">
-        <div className="mb-5 flex items-center justify-between">
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl dark:bg-gray-dark">
+        <div className="flex shrink-0 items-center justify-between px-6 pb-4 pt-6">
           <h2 id="salon-expense-title" className="text-base font-semibold text-gray-900 dark:text-white">
             {isEditing ? "Modifier la charge" : "Ajouter une charge"}
           </h2>
@@ -181,204 +229,285 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="expense-category" className={labelClass}>
-                Type <span className="text-red-400">*</span>
-              </label>
-              <select
-                id="expense-category"
-                value={form.category}
-                onChange={(event) => changeCategory(event.target.value)}
-                className={inputClass}
-              >
-                {SALON_EXPENSE_CATEGORIES.map((value) => (
-                  <option key={value} value={value}>
-                    {SALON_EXPENSE_CATEGORY_LABELS[value]}
-                  </option>
-                ))}
-              </select>
-              {errors.category && <p className="mt-1 text-xs font-medium text-red-600">{errors.category}</p>}
-            </div>
-
-            <div>
-              <label htmlFor="expense-label" className={labelClass}>
-                Libellé <span className="text-red-400">*</span>
-              </label>
-              <input
-                id="expense-label"
-                type="text"
-                value={form.label}
-                maxLength={200}
-                onChange={(event) => set({ label: event.target.value })}
-                placeholder="Ex. Engie — facture de septembre"
-                className={inputClass}
-              />
-              {errors.label && <p className="mt-1 text-xs font-medium text-red-600">{errors.label}</p>}
-            </div>
-
-            <div>
-              <label htmlFor="expense-amount" className={labelClass}>
-                Montant TTC (€) <span className="text-red-400">*</span>
-              </label>
-              <input
-                id="expense-amount"
-                type="text"
-                inputMode="decimal"
-                value={form.amountTtc}
-                onChange={(event) => set({ amountTtc: event.target.value })}
-                placeholder="0,00"
-                className={inputClass}
-              />
-              {errors.amountTtc && <p className="mt-1 text-xs font-medium text-red-600">{errors.amountTtc}</p>}
-            </div>
-
-            <div>
-              <label htmlFor="expense-vat" className={labelClass}>
-                TVA
-              </label>
-              <select
-                id="expense-vat"
-                value={form.vatRate}
-                onChange={(event) => set({ vatRate: Number(event.target.value) })}
-                className={inputClass}
-              >
-                {SALON_EXPENSE_VAT_RATES.map((value) => (
-                  <option key={value} value={value}>
-                    {value} %
-                  </option>
-                ))}
-              </select>
-              {errors.vatRate && <p className="mt-1 text-xs font-medium text-red-600">{errors.vatRate}</p>}
-            </div>
-          </div>
-
-          <fieldset>
-            <legend className={labelClass}>Nature de la charge</legend>
-            <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {KIND_OPTIONS.map((option) => {
-                const selected = form.kind === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => changeKind(option.value)}
-                    className={`rounded-lg border px-3 py-2 text-left transition ${
-                      selected ? option.selectedClass : "border-gray-200 hover:border-gray-300 dark:border-dark-3"
-                    }`}
-                  >
-                    <span className="block text-sm font-semibold text-gray-800 dark:text-white">{option.title}</span>
-                    <span className="block text-xs text-gray-500 dark:text-dark-6">{option.hint}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {form.kind === "STOCK_PURCHASE" && (
-              <div className="mt-3 space-y-3">
-                <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:bg-sky-500/10 dark:text-sky-300">
-                  Affiché pour information, mais <strong>pas déduit du bénéfice</strong> : le prix d&apos;achat des
-                  produits est déjà compté dans le « coût des produits vendus » quand ils se vendent.
-                </p>
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
+          <div className="min-h-0 space-y-4 overflow-y-auto px-6 pb-4">
+            {!isEditing && (
+              <div className="space-y-2">
+                <label
+                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-gray-300 px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 focus-within:ring-2 focus-within:ring-[#2f3a2e]/30 dark:border-dark-3 dark:text-white dark:hover:bg-dark-2"
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = readingPdf || saving ? "none" : "copy";
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    void importInvoice(event.dataTransfer.files);
+                  }}
+                >
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="sr-only"
+                    disabled={readingPdf || saving}
+                    onChange={(event) => {
+                      void importInvoice(event.currentTarget.files);
+                      event.currentTarget.value = "";
+                    }}
+                  />
+                  {readingPdf ? <Loader2 size={18} className="shrink-0 animate-spin" /> : <FileUp size={18} className="shrink-0" />}
+                  <span className="min-w-0">
+                    <span className="block font-medium">Déposer ou choisir une facture PDF</span>
+                    <span className="block text-xs text-gray-500 dark:text-dark-6">PDF texte ou scanné · 5 Mo maximum</span>
+                  </span>
+                </label>
+                {readingPdf && <p className="text-sm text-gray-600 dark:text-dark-6" role="status">Lecture de la facture… Un scan peut prendre quelques secondes.</p>}
+                {pdf?.status === "error" && <p className="text-sm text-red-600" role="alert">{pdf.message}</p>}
+                {pdf?.status === "ready" && (
+                  <div className="space-y-2 break-words text-sm text-gray-600 dark:text-dark-6">
+                    <div role="status">
+                      <p>{pdf.fileName} · {pdf.review?.ocr ? "Lu par OCR. " : ""}Vérifiez les champs préremplis.</p>
+                      {pdf.missing.length > 0 && <p>Champs à vérifier : {pdf.missing.join(", ")}.</p>}
+                      {pdf.review?.reason && <p className="mt-1 font-medium">{PDF_REVIEW_MESSAGES[pdf.review.reason]}</p>}
+                      {pdf.review?.vatMultiple && <p>Plusieurs taux de TVA ont été trouvés. Vérifiez la TVA avant d’ajouter la charge.</p>}
+                    </div>
+                    {pdf.review?.candidates.length > 0 && (
+                      <div className="rounded-lg border border-gray-200 px-3 py-2 dark:border-dark-3">
+                        <p className="font-medium">
+                          {pdf.review.verified ? "Total TTC vérifié avec le HT et la TVA" : "Montant repéré sur la facture"}
+                        </p>
+                        <ul className="mt-1 space-y-2">
+                          {pdf.review.candidates.map(({ amountTtc, source, page }) => (
+                            <li key={amountTtc} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                              <span>Page {page} · {source}</span>
+                              {pdf.review.reason && (
+                                <button
+                                  type="button"
+                                  onClick={() => set({ amountTtc: amountTtc.replace(".", ",") })}
+                                  className="rounded-md border border-gray-200 px-2 py-1 text-xs font-medium hover:bg-gray-50 dark:border-dark-3 dark:hover:bg-dark-2"
+                                >
+                                  Utiliser {formatEuro(Number(amountTtc))}
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            <fieldset disabled={readingPdf || saving} className="min-w-0 space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="expense-supplier" className={labelClass}>
-                    Fournisseur (optionnel)
+                  <label htmlFor="expense-category" className={labelClass}>
+                    Type <span className="text-red-400">*</span>
                   </label>
+                  <select
+                    id="expense-category"
+                    value={form.category}
+                    onChange={(event) => changeCategory(event.target.value)}
+                    className={inputClass}
+                  >
+                    {SALON_EXPENSE_CATEGORIES.map((value) => (
+                      <option key={value} value={value}>
+                        {SALON_EXPENSE_CATEGORY_LABELS[value]}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.category && <p className="mt-1 text-xs font-medium text-red-600">{errors.category}</p>}
+                </div>
+
+                <div>
+                  <label htmlFor="expense-label" className={labelClass}>
+                    Libellé <span className="text-red-400">*</span>
+                  </label>
+                  <input
+                    id="expense-label"
+                    type="text"
+                    value={form.label}
+                    maxLength={200}
+                    onChange={(event) => set({ label: event.target.value })}
+                    placeholder="Ex. Engie — facture de septembre"
+                    className={inputClass}
+                  />
+                  {errors.label && <p className="mt-1 text-xs font-medium text-red-600">{errors.label}</p>}
+                </div>
+
+                <div>
+                  <label htmlFor="expense-amount" className={labelClass}>
+                    Montant TTC (€) <span className="text-red-400">*</span>
+                  </label>
+                  <input
+                    id="expense-amount"
+                    type="text"
+                    inputMode="decimal"
+                    value={form.amountTtc}
+                    onChange={(event) => set({ amountTtc: event.target.value })}
+                    placeholder="0,00"
+                    className={inputClass}
+                  />
+                  {errors.amountTtc && <p className="mt-1 text-xs font-medium text-red-600">{errors.amountTtc}</p>}
+                </div>
+
+                <div>
+                  <label htmlFor="expense-vat" className={labelClass}>
+                    TVA
+                  </label>
+                  <select
+                    id="expense-vat"
+                    value={form.vatRate}
+                    onChange={(event) => set({ vatRate: Number(event.target.value) })}
+                    className={inputClass}
+                    required
+                  >
+                    <option value="" disabled>Choisir un taux</option>
+                    {SALON_EXPENSE_VAT_RATES.map((value) => (
+                      <option key={value} value={value}>
+                        {value} %
+                      </option>
+                    ))}
+                  </select>
+                  {errors.vatRate && <p className="mt-1 text-xs font-medium text-red-600">{errors.vatRate}</p>}
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label htmlFor="expense-supplier" className={labelClass}>Fournisseur (optionnel)</label>
                   <input
                     id="expense-supplier"
                     type="text"
                     value={form.supplierName}
                     maxLength={200}
                     onChange={(event) => set({ supplierName: event.target.value })}
-                    placeholder="Ex. Beauté Pro Distribution"
                     className={inputClass}
                   />
                   {errors.supplierName && <p className="mt-1 text-xs font-medium text-red-600">{errors.supplierName}</p>}
                 </div>
               </div>
-            )}
-          </fieldset>
 
-          {preview && (
-            <p className="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-gray-600 dark:bg-dark-2 dark:text-dark-6">
-              HT {formatEuro(preview.totalExclVat)} · TVA {formatEuro(preview.vatAmount)} · TTC{" "}
-              {formatEuro(preview.totalInclVat)} — la marge est calculée sur le montant HT.
-            </p>
-          )}
+              <fieldset>
+                <legend className={labelClass}>Nature de la charge</legend>
+                <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {KIND_OPTIONS.map((option) => {
+                    const selected = form.kind === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => changeKind(option.value)}
+                        className={`rounded-lg border px-3 py-2 text-left transition ${
+                          selected ? option.selectedClass : "border-gray-200 hover:border-gray-300 dark:border-dark-3"
+                        }`}
+                      >
+                        <span className="block text-sm font-semibold text-gray-800 dark:text-white">{option.title}</span>
+                        <span className="block text-xs text-gray-500 dark:text-dark-6">{option.hint}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {form.kind === "STOCK_PURCHASE" && (
+                  <p className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:bg-sky-500/10 dark:text-sky-300">
+                    Affiché pour information, mais <strong>pas déduit du bénéfice</strong> : le prix d&apos;achat des
+                    produits est déjà compté dans le « coût des produits vendus » quand ils se vendent.
+                  </p>
+                )}
+              </fieldset>
 
-          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-white">
-            <input
-              type="checkbox"
-              checked={form.isRecurring}
-              onChange={(event) => set({ isRecurring: event.target.checked })}
-            />
-            Charge mensuelle (revient chaque mois)
-          </label>
+              {preview && (
+                <p className="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-gray-600 dark:bg-dark-2 dark:text-dark-6">
+                  HT {formatEuro(preview.totalExclVat)} · TVA {formatEuro(preview.vatAmount)} · TTC{" "}
+                  {formatEuro(preview.totalInclVat)} — la marge est calculée sur le montant HT.
+                </p>
+              )}
 
-          {form.isRecurring ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="expense-start-month" className={labelClass}>
-                  À partir du mois <span className="text-red-400">*</span>
-                </label>
+              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-white">
                 <input
-                  id="expense-start-month"
-                  type="month"
-                  value={form.startMonth}
-                  onChange={(event) => set({ startMonth: event.target.value })}
-                  className={inputClass}
+                  type="checkbox"
+                  checked={form.isRecurring}
+                  onChange={(event) => set({ isRecurring: event.target.checked })}
                 />
-                {errors.startMonth && <p className="mt-1 text-xs font-medium text-red-600">{errors.startMonth}</p>}
-              </div>
-              <div>
-                <label htmlFor="expense-end-month" className={labelClass}>
-                  Jusqu&apos;au mois (optionnel)
-                </label>
-                <input
-                  id="expense-end-month"
-                  type="month"
-                  value={form.endMonth}
-                  min={form.startMonth || undefined}
-                  onChange={(event) => set({ endMonth: event.target.value })}
-                  className={inputClass}
-                />
-                {errors.endMonth && <p className="mt-1 text-xs font-medium text-red-600">{errors.endMonth}</p>}
-                <p className="mt-1 text-xs text-gray-400">Vide = toujours en cours.</p>
-              </div>
-            </div>
-          ) : (
-            <div>
-              <label htmlFor="expense-date" className={labelClass}>
-                Date de la facture <span className="text-red-400">*</span>
+                Charge mensuelle (revient chaque mois)
               </label>
-              <input
-                id="expense-date"
-                type="date"
-                value={form.date}
-                onChange={(event) => set({ date: event.target.value })}
-                className={inputClass}
-              />
-              {errors.date && <p className="mt-1 text-xs font-medium text-red-600">{errors.date}</p>}
-            </div>
-          )}
 
-          <div>
-            <label htmlFor="expense-note" className={labelClass}>
-              Note
-            </label>
-            <textarea
-              id="expense-note"
-              value={form.note}
-              maxLength={500}
-              rows={2}
-              onChange={(event) => set({ note: event.target.value })}
-              className="mt-1.5 w-full rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm text-gray-700 outline-none focus:border-[#2f3a2e] focus:ring-2 focus:ring-[#2f3a2e]/10 dark:border-dark-3 dark:bg-dark-2 dark:text-white"
-            />
-            {errors.note && <p className="mt-1 text-xs font-medium text-red-600">{errors.note}</p>}
+              {form.isRecurring ? (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="expense-start-month" className={labelClass}>
+                      À partir du mois <span className="text-red-400">*</span>
+                    </label>
+                    <input
+                      id="expense-start-month"
+                      type="month"
+                      value={form.startMonth}
+                      onChange={(event) => set({ startMonth: event.target.value })}
+                      className={inputClass}
+                    />
+                    {errors.startMonth && <p className="mt-1 text-xs font-medium text-red-600">{errors.startMonth}</p>}
+                  </div>
+                  <div>
+                    <label htmlFor="expense-end-month" className={labelClass}>
+                      Jusqu&apos;au mois (optionnel)
+                    </label>
+                    <input
+                      id="expense-end-month"
+                      type="month"
+                      value={form.endMonth}
+                      min={form.startMonth || undefined}
+                      onChange={(event) => set({ endMonth: event.target.value })}
+                      className={inputClass}
+                    />
+                    {errors.endMonth && <p className="mt-1 text-xs font-medium text-red-600">{errors.endMonth}</p>}
+                    <p className="mt-1 text-xs text-gray-400">Vide = toujours en cours.</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="expense-date" className={labelClass}>
+                      Date de la facture <span className="text-red-400">*</span>
+                    </label>
+                    <input
+                      id="expense-date"
+                      type="date"
+                      value={form.date}
+                      onChange={(event) => set({ date: event.target.value })}
+                      className={inputClass}
+                    />
+                    {errors.date && <p className="mt-1 text-xs font-medium text-red-600">{errors.date}</p>}
+                  </div>
+                  <div>
+                    <label htmlFor="expense-due-date" className={labelClass}>Échéance (optionnelle)</label>
+                    <input
+                      id="expense-due-date"
+                      type="date"
+                      value={form.dueDate}
+                      onChange={(event) => set({ dueDate: event.target.value })}
+                      className={inputClass}
+                    />
+                    {errors.dueDate && <p className="mt-1 text-xs font-medium text-red-600">{errors.dueDate}</p>}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="expense-note" className={labelClass}>
+                  Note
+                </label>
+                <textarea
+                  id="expense-note"
+                  value={form.note}
+                  maxLength={500}
+                  rows={2}
+                  onChange={(event) => set({ note: event.target.value })}
+                  className="mt-1.5 w-full rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm text-gray-700 outline-none focus:border-[#2f3a2e] focus:ring-2 focus:ring-[#2f3a2e]/10 dark:border-dark-3 dark:bg-dark-2 dark:text-white"
+                />
+                {errors.note && <p className="mt-1 text-xs font-medium text-red-600">{errors.note}</p>}
+              </div>
+            </fieldset>
+
           </div>
-
-          <div className="flex justify-end gap-3 pt-2">
+          <div className="flex shrink-0 justify-end gap-3 border-t border-gray-100 px-6 py-4 dark:border-dark-3">
             <button
               type="button"
               onClick={onClose}
@@ -388,7 +517,7 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || readingPdf}
               className="inline-flex items-center gap-2 rounded-lg bg-[#2f3a2e] px-4 py-2 text-sm font-semibold text-white hover:bg-[#232b22] disabled:opacity-60"
             >
               {saving && <Loader2 size={15} className="animate-spin" />}

@@ -2594,6 +2594,7 @@ model SalonExpense {
   vatRate   Decimal              @default(21) @db.Decimal(4, 2)
 
   date        DateTime
+  dueDate     DateTime? @db.Date
   isRecurring Boolean   @default(false)
   endDate     DateTime?
   note        String?

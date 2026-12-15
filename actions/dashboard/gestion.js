@@ -9,6 +9,7 @@ import { writeAuditLog, AUDIT_ACTIONS } from "@/lib/audit-log";
 import { normalizeGestionParams } from "@/lib/gestion/filters";
 import { buildGestionReport } from "@/lib/gestion/build-gestion-report";
 import { parseSalonExpenseInput } from "@/lib/gestion/expenses";
+import { readSalonExpenseInvoice } from "@/lib/gestion/invoice-pdf";
 
 /**
  * Gestion: the salon's net margin over a period, and the running costs
@@ -48,12 +49,20 @@ function snapshot(expense) {
     amountTtc: Number(expense.amountTtc),
     vatRate: Number(expense.vatRate),
     date: expense.date,
+    dueDate: expense.dueDate,
     isRecurring: expense.isRecurring,
     endDate: expense.endDate,
     kind: expense.kind,
     supplierName: expense.supplierName,
     note: expense.note,
   };
+}
+
+export async function readSalonExpenseInvoicePdf(formData) {
+  const guard = await requireGestionAccess();
+  if (guard.error) return { success: false, message: guard.error };
+
+  return readSalonExpenseInvoice(formData?.get?.("file"));
 }
 
 export async function createSalonExpense(input) {

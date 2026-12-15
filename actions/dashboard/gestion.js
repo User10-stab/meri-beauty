@@ -48,6 +48,7 @@ function snapshot(expense) {
     label: expense.label,
     amountTtc: Number(expense.amountTtc),
     vatRate: Number(expense.vatRate),
+    vatDeductionRate: expense.vatDeductionRate == null ? null : Number(expense.vatDeductionRate),
     date: expense.date,
     dueDate: expense.dueDate,
     isRecurring: expense.isRecurring,

@@ -42,12 +42,15 @@ const gestionReport = {
     grossMarginRate: 89,
     chargesHt: 1700,
     chargesTtc: 1700,
+    chargesEstimatedHt: 125,
+    stockPurchasesHt: 200,
     cashExpenses: 1,
     netProfitHt: 6972.27,
     netMarginRate: 71.6,
     itemsWithoutCost: 2,
     productsWithoutCost: [{ variantId: "v1", productId: "p1", productName: "SOLDE MABON", variantName: null, quantity: 2, orderNumbers: [51, 52] }],
     chargesByCategory: [],
+    periodComparison: { supplierVat: 42, recoverableVat: 21, unconfirmedVat: 0, estimatedVatBalance: 975.29, differenceHt: 9419.44 },
   },
   categories: [{ category: "ORDER", label: "Boutique", count: 3, revenueHt: 9744.44, revenueTtc: 10740.73, costHt: 1071.17, marginHt: 8673.27, marginRate: 89 }],
   months: [
@@ -117,6 +120,9 @@ describe("Gestion exports", () => {
     const synth = workbook.getWorksheet("Synthèse");
     expect(findRow(synth, "SOLDE MABON").getCell(2).value).toBe(2);
     expect(findRow(synth, "TVA collectée").getCell(2).value).toBe(996.29);
+    expect(findRow(synth, "TVA fournisseurs").getCell(2).value).toBe(42);
+    expect(findRow(synth, "Solde TVA estimé").getCell(2).value).toBe(975.29);
+    expect(findRow(synth, "Écart HT").getCell(2).value).toBe(9419.44);
     // A monthly rent on the period counts in full (no prorata). Columns:
     // Type, Libellé, Nature, Fournisseur, Période, Montant TTC, TVA,
     // Sur la période TTC, Sur la période HT, Déduit — 0 % VAT, so HT = TTC.

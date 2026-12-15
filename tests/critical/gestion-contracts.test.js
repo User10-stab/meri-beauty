@@ -51,6 +51,19 @@ describe("parseSalonExpenseInput", () => {
       .toMatchObject({ dueDate: expect.any(String), vatRate: expect.any(String) });
   });
 
+  it("distinguishes VAT deduction pending confirmation from a confirmed zero or partial rate", () => {
+    const invoice = { category: "OTHER", label: "Facture", amountTtc: "121", vatRate: 21, date: "2026-12-15" };
+    expect(parseSalonExpenseInput(invoice).data).not.toHaveProperty("vatDeductionRate");
+    for (const [input, stored] of [["", null], ["0", 0], ["37,50", 37.5], ["100", 100]]) {
+      expect(parseSalonExpenseInput({ ...invoice, vatDeductionRate: input }).data.vatDeductionRate).toBe(stored);
+    }
+    for (const input of ["100,01", "15,123", -1, [10]]) {
+      expect(parseSalonExpenseInput({ ...invoice, vatDeductionRate: input }).errors.vatDeductionRate).toBeDefined();
+    }
+    expect(parseSalonExpenseInput({ ...invoice, kind: "ESTIMATE", vatDeductionRate: 100 }).data.vatDeductionRate).toBeNull();
+    expect(parseSalonExpenseInput({ ...invoice, vatRate: 0, vatDeductionRate: 100 }).data.vatDeductionRate).toBeNull();
+  });
+
   it("never deducts a stock purchase from the profit (it is already in the cost of goods sold)", () => {
     expect(isDeductibleExpenseKind("EXACT")).toBe(true);
     expect(isDeductibleExpenseKind("ESTIMATE")).toBe(true);
@@ -287,6 +300,34 @@ describe("buildGestionReport", () => {
 
     const stock = report.expenses.find((e) => e.id === "e3");
     expect(stock).toMatchObject({ kind: "STOCK_PURCHASE", deductible: false, supplierName: "Beauté Pro", periodAmountHt: 500 });
+  });
+
+  it("reconciles VAT and compares sales, stock invoices and estimated charges in HT for the period", async () => {
+    const expense = { category: "OTHER", label: "Charge", date: d(2026, 9, 1), isRecurring: false };
+    const client = clientMock({
+      transactions: [
+        { id: "sale", amount: 1210, paidAt: d(2026, 9, 3), method: "CARD", transactionType: "FINAL_PAYMENT", payment: servicePayment },
+        { id: "refund", amount: 121, paidAt: d(2026, 10, 3), method: "CARD", transactionType: "REFUND", payment: servicePayment },
+      ],
+      expenses: [
+        { ...expense, id: "stock", kind: "STOCK_PURCHASE", amountTtc: 242, vatRate: 21, vatDeductionRate: 50 },
+        { ...expense, id: "monthly", kind: "EXACT", amountTtc: 121, vatRate: 21, vatDeductionRate: 100, isRecurring: true },
+        { ...expense, id: "legacy", kind: "EXACT", amountTtc: 106, vatRate: 6 },
+        { ...expense, id: "zero", kind: "EXACT", amountTtc: 112, vatRate: 12, vatDeductionRate: 0 },
+        { ...expense, id: "estimate", kind: "ESTIMATE", amountTtc: 60.5, vatRate: 21, vatDeductionRate: 100 },
+        { ...expense, id: "past", date: d(2026, 8, 30), kind: "STOCK_PURCHASE", amountTtc: 121, vatRate: 21, vatDeductionRate: 100 },
+      ],
+    });
+    const params = normalizeGestionParams({ from: "2026-09-01", to: "2026-10-31" });
+    const { summary, expenses } = await buildGestionReport(client, params);
+
+    expect(summary).toMatchObject({ revenueHt: 900, revenueVat: 189, stockPurchasesHt: 200, chargesEstimatedHt: 50 });
+    expect(summary.periodComparison).toEqual({
+      supplierVat: 102, recoverableVat: 63, unconfirmedVat: 6, estimatedVatBalance: 126, differenceHt: 650,
+    });
+    expect(expenses.find((entry) => entry.id === "legacy").vatDeductionRate).toBeNull();
+    const filtered = await buildGestionReport(client, { ...params, category: "APPOINTMENT" });
+    expect(filtered.summary.periodComparison).toBeNull();
   });
 
   it("splits the CA by payment method × document, every cell adding up to the CA", async () => {

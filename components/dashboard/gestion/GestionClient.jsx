@@ -64,6 +64,19 @@ function describePeriod(expense) {
   return expense.endDate ? `${start} → ${formatMonthOf(expense.endDate)}` : `depuis ${start}`;
 }
 
+/** « Exact » (green) or « Estimé » (amber) next to a salon charge. */
+function ReliabilityBadge({ estimate }) {
+  return estimate ? (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+      Estimé
+    </span>
+  ) : (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+      Exact
+    </span>
+  );
+}
+
 function escapeCsv(value) {
   const text = String(value ?? "");
   return /[;"\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
@@ -85,6 +98,8 @@ function downloadGestionCsv(data) {
     ["Coût d'achat des produits vendus", -summary.costHt],
     ["Marge brute", summary.grossMarginHt],
     ["Charges du salon (HT)", -summary.chargesHt],
+    ["  dont exactes", -summary.chargesExactHt],
+    ["  dont estimées", -summary.chargesEstimatedHt],
     ["Dépenses de caisse", -summary.cashExpenses],
     ["Bénéfice net", summary.netProfitHt ?? ""],
     [],
@@ -109,8 +124,16 @@ function downloadGestionCsv(data) {
       m.netProfitHt ?? "",
     ]),
     [],
-    ["Charges du salon", "Type", "Période", "Montant TTC (€)", "TVA (%)", "Sur la période HT (€)"],
-    ...expenses.map((e) => [e.label, e.categoryLabel, describePeriod(e), e.amountTtc, e.vatRate, e.periodAmountHt]),
+    ["Charges du salon", "Type", "Fiabilité", "Période", "Montant TTC (€)", "TVA (%)", "Sur la période HT (€)"],
+    ...expenses.map((e) => [
+      e.label,
+      e.categoryLabel,
+      e.isEstimate ? "Estimé" : "Exact",
+      describePeriod(e),
+      e.amountTtc,
+      e.vatRate,
+      e.periodAmountHt,
+    ]),
     [],
     ["Dépenses de caisse", "Pièce", "Date", "Montant (€)"],
     ...cashExpenses.map((c) => [c.label, c.pieceNumber, formatDate(c.occurredAt), c.amount]),
@@ -454,8 +477,11 @@ export function GestionClient({ data }) {
               {expenses.map((expense) => (
                 <TableRow key={expense.id}>
                   <TableCell className="whitespace-nowrap font-medium">{expense.categoryLabel}</TableCell>
-                  <TableCell className="max-w-[240px]">
-                    <span className="block truncate">{expense.label}</span>
+                  <TableCell className="max-w-[280px]">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate">{expense.label}</span>
+                      <ReliabilityBadge estimate={expense.isEstimate} />
+                    </span>
                     {expense.note && <span className="block truncate text-xs text-gray-400">{expense.note}</span>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
@@ -488,7 +514,31 @@ export function GestionClient({ data }) {
                   </TableCell>
                 </TableRow>
               ))}
-              <TableRow className="border-t-2 border-stroke bg-neutral-50 font-semibold dark:border-dark-3 dark:bg-dark-2">
+              <TableRow className="border-t-2 border-stroke bg-neutral-50 dark:border-dark-3 dark:bg-dark-2">
+                <TableCell colSpan={5}>
+                  <span className="inline-flex items-center gap-2">
+                    Charges exactes <ReliabilityBadge estimate={false} />
+                  </span>
+                </TableCell>
+                <TableCell className={`text-right tabular-nums ${summary.chargesExactHt ? NEGATIVE : ""}`}>
+                  {summary.chargesExactHt ? "−" : ""}
+                  {formatEuro(summary.chargesExactHt)}
+                </TableCell>
+                <TableCell className="print:hidden" />
+              </TableRow>
+              <TableRow className="bg-neutral-50 dark:bg-dark-2">
+                <TableCell colSpan={5}>
+                  <span className="inline-flex items-center gap-2">
+                    Charges estimées <ReliabilityBadge estimate />
+                  </span>
+                </TableCell>
+                <TableCell className={`text-right tabular-nums ${summary.chargesEstimatedHt ? NEGATIVE : ""}`}>
+                  {summary.chargesEstimatedHt ? "−" : ""}
+                  {formatEuro(summary.chargesEstimatedHt)}
+                </TableCell>
+                <TableCell className="print:hidden" />
+              </TableRow>
+              <TableRow className="border-t border-stroke bg-neutral-50 font-semibold dark:border-dark-3 dark:bg-dark-2">
                 <TableCell colSpan={5}>Total des charges sur la période</TableCell>
                 <TableCell className={`text-right tabular-nums ${NEGATIVE}`}>−{formatEuro(summary.chargesHt)}</TableCell>
                 <TableCell className="print:hidden" />

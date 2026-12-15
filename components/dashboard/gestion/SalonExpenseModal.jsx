@@ -37,6 +37,7 @@ function emptyForm() {
     date: todayInput(),
     startMonth: todayInput().slice(0, 7),
     endMonth: "",
+    isEstimate: false,
     note: "",
   };
 }
@@ -78,6 +79,7 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
       date: toDateInput(expense.date),
       startMonth: toMonthInput(expense.date),
       endMonth: expense.endDate ? toMonthInput(expense.endDate) : "",
+      isEstimate: expense.isEstimate === true,
       note: expense.note ?? "",
     });
   }, [open, expense]);
@@ -210,6 +212,36 @@ export function SalonExpenseModal({ open, expense, onClose, onSaved }) {
               {errors.vatRate && <p className="mt-1 text-xs font-medium text-red-600">{errors.vatRate}</p>}
             </div>
           </div>
+
+          <fieldset>
+            <legend className={labelClass}>Fiabilité du montant</legend>
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
+              {[
+                { value: false, title: "Montant exact", hint: "Facture ou contrat connu" },
+                { value: true, title: "Montant estimé", hint: "Approximatif, pas sûr" },
+              ].map((option) => {
+                const selected = form.isEstimate === option.value;
+                return (
+                  <button
+                    key={String(option.value)}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => set({ isEstimate: option.value })}
+                    className={`rounded-lg border px-3 py-2 text-left transition ${
+                      selected
+                        ? option.value
+                          ? "border-amber-400 bg-amber-50 dark:bg-amber-500/10"
+                          : "border-emerald-500 bg-emerald-50 dark:bg-emerald-500/10"
+                        : "border-gray-200 hover:border-gray-300 dark:border-dark-3"
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold text-gray-800 dark:text-white">{option.title}</span>
+                    <span className="block text-xs text-gray-500 dark:text-dark-6">{option.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
 
           {preview && (
             <p className="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-gray-600 dark:bg-dark-2 dark:text-dark-6">

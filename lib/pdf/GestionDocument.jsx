@@ -41,7 +41,11 @@ export function GestionDocument({ report }) {
     { label: "Chiffre d'affaires HT", value: money(summary.revenueHt) },
     { label: "Coût des produits vendus", value: money(summary.costHt) },
     { label: "Marge brute", value: money(summary.grossMarginHt), note: summary.grossMarginRate != null ? `${rate(summary.grossMarginRate)} du CA` : undefined },
-    { label: "Charges du salon (HT)", value: money(summary.chargesHt), note: `${money(summary.chargesTtc)} TTC` },
+    {
+      label: "Charges du salon (HT)",
+      value: money(summary.chargesHt),
+      note: `${money(summary.chargesTtc)} TTC · exactes ${money(summary.chargesExactHt)} · estimées ${money(summary.chargesEstimatedHt)}`,
+    },
     { label: "Dépenses de caisse", value: money(summary.cashExpenses) },
     isWholeSalon
       ? { label: "Bénéfice net (HT)", value: money(summary.netProfitHt), note: `${rate(summary.netMarginRate)} du CA`, color: tint(summary.netProfitHt) }
@@ -205,7 +209,7 @@ export function GestionDocument({ report }) {
           rows={expenses.map((e) => ({
             _key: e.id,
             category: e.categoryLabel,
-            label: truncate(e.label, 40),
+            label: `${truncate(e.label, 34)}${e.isEstimate ? " (estimé)" : ""}`,
             period: expensePeriod(e),
             ttc: `${money(e.amountTtc)}${e.isRecurring ? " /mois" : ""}`,
             vat: `${e.vatRate} %`,

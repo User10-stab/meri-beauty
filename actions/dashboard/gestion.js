@@ -50,6 +50,7 @@ function snapshot(expense) {
     date: expense.date,
     isRecurring: expense.isRecurring,
     endDate: expense.endDate,
+    isEstimate: expense.isEstimate,
     note: expense.note,
   };
 }

@@ -29,6 +29,14 @@ describe("parseSalonExpenseInput", () => {
     expect(data.endDate).toEqual(d(2027, 8, 1));
   });
 
+  it("stores « Estimé » only when explicitly chosen, « Exact » otherwise", () => {
+    const base = { category: "OTHER", label: "Comptable", amountTtc: "150", vatRate: 21, isRecurring: true, startMonth: "2026-09" };
+    expect(parseSalonExpenseInput({ ...base, isEstimate: true }).data.isEstimate).toBe(true);
+    expect(parseSalonExpenseInput({ ...base, isEstimate: false }).data.isEstimate).toBe(false);
+    expect(parseSalonExpenseInput({ ...base, isEstimate: "yes" }).data.isEstimate).toBe(false);
+    expect(parseSalonExpenseInput(base).data.isEstimate).toBe(false);
+  });
+
   it("rejects bad amounts, unknown VAT rates, and an end month before the start", () => {
     const { errors } = parseSalonExpenseInput({
       category: "RENT",

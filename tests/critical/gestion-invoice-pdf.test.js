@@ -41,6 +41,8 @@ describe("Salon expense invoice PDF", () => {
     const totals = "Total TTC : 1 210,00 EUR\nTotal HT : 1 000,00 EUR\n";
     expect(parseSalonExpenseInvoiceText(totals + "Total TVA : 210,00 EUR").vatRate).toBe(21);
     expect(parseSalonExpenseInvoiceText(totals + "Total TVA : 60,00 EUR")).toMatchObject({ amountTtc: null, vatRate: null });
+    expect(parseSalonExpenseInvoiceText(totals + "TVA 21 %   : 60,00 EUR").amountTtc).toBeNull();
+    expect(parseSalonExpenseInvoiceText(totals + "TVA 21 %   :   60,00 EUR").amountTtc).toBeNull();
   });
 
   it("reads a footer laid out as columns, with product prices and a lower outstanding balance above it", async () => {

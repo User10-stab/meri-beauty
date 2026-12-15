@@ -68,7 +68,26 @@ const PDF_REVIEW_MESSAGES = {
   competing: "Plusieurs totaux TTC ont été trouvés. Vérifiez la facture avant de choisir.",
   inconsistent: "Les montants relevés ne permettent pas de confirmer le TTC. Vérifiez la facture.",
   partial: "Certaines pages n’ont pas pu être lues. Vérifiez les montants sur la facture.",
+  uncertain: "L’IA n’est pas sûre de certains montants. Vérifiez-les sur la facture.",
 };
+
+// Why the AI reader was not used: the built-in reader filled the form instead.
+const AI_FALLBACK_MESSAGES = {
+  no_key: "Lecture IA non configurée (clé OpenAI manquante) : la facture a été lue par le lecteur intégré, moins fiable.",
+  invalid_key: "La clé OpenAI est refusée : la facture a été lue par le lecteur intégré, moins fiable. Vérifiez la clé.",
+  quota: "Le service IA est saturé ou le crédit OpenAI est épuisé : la facture a été lue par le lecteur intégré, moins fiable.",
+  unavailable: "Le service IA ne répond pas pour le moment : la facture a été lue par le lecteur intégré, moins fiable. Vous pouvez réessayer plus tard.",
+  unreadable: "L’IA n’a pas reconnu de facture dans ce PDF : il a été lu par le lecteur intégré.",
+};
+
+function AiFallbackNote({ reason }) {
+  if (!AI_FALLBACK_MESSAGES[reason]) return null;
+  return (
+    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+      {AI_FALLBACK_MESSAGES[reason]}
+    </p>
+  );
+}
 
 function formatEuro(value) {
   return new Intl.NumberFormat("fr-BE", { style: "currency", currency: "EUR" }).format(value ?? 0);
@@ -141,7 +160,7 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
     try {
       const result = await readSalonExpenseInvoicePdf(body);
       if (!result.success) {
-        setPdf({ status: "error", message: result.message });
+        setPdf({ status: "error", message: result.message, aiFallback: result.aiFallback });
         return;
       }
       const { amountTtc, vatRate, supplierName, date, dueDate } = result.data;
@@ -244,11 +263,17 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
                   </span>
                 </label>
                 {readingPdf && <p className="text-sm text-gray-600 dark:text-dark-6" role="status">Lecture de la facture… Un scan peut prendre quelques secondes.</p>}
-                {pdf?.status === "error" && <p className="text-sm text-red-600" role="alert">{pdf.message}</p>}
+                {pdf?.status === "error" && (
+                  <div className="space-y-2">
+                    <AiFallbackNote reason={pdf.aiFallback} />
+                    <p className="text-sm text-red-600" role="alert">{pdf.message}</p>
+                  </div>
+                )}
                 {pdf?.status === "ready" && (
                   <div className="space-y-2 break-words text-sm text-gray-600 dark:text-dark-6">
+                    <AiFallbackNote reason={pdf.review?.aiFallback} />
                     <div role="status">
-                      <p>{pdf.fileName} · {pdf.review?.ocr ? "Lu par OCR. " : ""}Vérifiez les champs préremplis.</p>
+                      <p>{pdf.fileName} · {pdf.review?.ai ? "Lu par l’IA. " : pdf.review?.ocr ? "Lu par OCR. " : ""}Vérifiez les champs préremplis.</p>
                       {pdf.missing.length > 0 && <p>Champs à vérifier : {pdf.missing.join(", ")}.</p>}
                       {pdf.review?.reason && <p className="mt-1 font-medium">{PDF_REVIEW_MESSAGES[pdf.review.reason]}</p>}
                       {pdf.review?.vatMultiple && <p>Plusieurs taux de TVA ont été trouvés. Vérifiez la TVA avant d’ajouter la charge.</p>}

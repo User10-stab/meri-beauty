@@ -26,7 +26,8 @@ describe("Salon expense invoice PDF", () => {
         date: "2026-12-15",
         dueDate: "2027-01-15",
       },
-      review: { verified: true, candidates: [{ source: expect.stringContaining("Total TTC"), page: 1 }] },
+      // No OPENAI_API_KEY in tests: the built-in reader runs and the form is told why.
+      review: { verified: true, aiFallback: "no_key", candidates: [{ source: expect.stringContaining("Total TTC"), page: 1 }] },
     });
   });
 

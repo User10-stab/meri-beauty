@@ -80,18 +80,29 @@ describe("readInvoiceWithAi", () => {
     expect(file.file_data).toBe(`data:application/pdf;base64,${Buffer.from(pdf).toString("base64")}`);
   });
 
-  it("returns null (fallback to the OCR reader) on an API error or an unfinished answer", async () => {
-    const failing = { responses: { create: vi.fn().mockRejectedValue(Object.assign(new Error("down"), { status: 500 })) } };
+  it("says why it fell back to the OCR reader on an API error", async () => {
+    const failingWith = (status) => ({
+      responses: { create: vi.fn().mockRejectedValue(Object.assign(new Error("boom"), { status })) },
+    });
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: failing })).toBeNull();
+    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: failingWith(401) })).toEqual({ fallback: "invalid_key" });
+    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: failingWith(429) })).toEqual({ fallback: "quota" });
+    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: failingWith(500) })).toEqual({ fallback: "unavailable" });
+    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: failingWith(undefined) })).toEqual({ fallback: "unavailable" });
     spy.mockRestore();
-    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: fakeClient(answer(), "incomplete").client })).toBeNull();
+  });
+
+  it("falls back on an unfinished, malformed or empty answer", async () => {
+    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: fakeClient(answer(), "incomplete").client })).toEqual({ fallback: "unavailable" });
+    const garbled = { responses: { create: vi.fn().mockResolvedValue({ status: "completed", output_text: "{not json" }) } };
+    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: garbled })).toEqual({ fallback: "unavailable" });
+    expect(await readInvoiceWithAi(pdf, "f.pdf", { client: fakeClient(answer({ isInvoice: false })).client })).toEqual({ fallback: "unreadable" });
   });
 
   it("does nothing without an API key", async () => {
     const saved = process.env.OPENAI_API_KEY;
     delete process.env.OPENAI_API_KEY;
-    expect(await readInvoiceWithAi(pdf, "f.pdf")).toBeNull();
+    expect(await readInvoiceWithAi(pdf, "f.pdf")).toEqual({ fallback: "no_key" });
     if (saved !== undefined) process.env.OPENAI_API_KEY = saved;
   });
 });

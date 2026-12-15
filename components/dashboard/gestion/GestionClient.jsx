@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -29,6 +29,7 @@ import { useConfirm } from "@/components/ConfirmProvider";
 import { deleteSalonExpense, setVariantCostPrice } from "@/actions/dashboard/gestion";
 import { SalonExpenseModal } from "@/components/dashboard/gestion/SalonExpenseModal";
 import { formatClientCount } from "@/lib/gestion/top-clients";
+import { RevenueSourcesPanel } from "@/components/dashboard/gestion/RevenueSourcesPanel";
 
 function formatEuro(value) {
   // `+ 0` turns a negated zero (−0, from "−charges" when there are none) into 0.
@@ -103,6 +104,10 @@ function downloadGestionCsv(data) {
     ["Dépenses de caisse", -summary.cashExpenses],
     ["Bénéfice net", summary.netProfitHt ?? ""],
     [],
+    ["Origine du CA (TTC)", "Livre de recettes (sans facture)", "Factures", "Total"],
+    ...(data.revenueSources?.lines ?? []).map((l) => [l.label, l.recettes.ttc, l.factures.ttc, l.total.ttc]),
+    ["Total", data.revenueSources?.recettes.ttc ?? "", data.revenueSources?.factures.ttc ?? "", summary.revenueTtc],
+    [],
     ["Par catégorie", "Écritures", "CA HT (€)", "Coût produits (€)", "Marge brute (€)", "Taux (%)"],
     ...categories.map((c) => [c.label, c.count, c.revenueHt, c.costHt, c.marginHt, c.marginRate ?? ""]),
     [],
@@ -168,6 +173,15 @@ export function GestionClient({ data }) {
   const [isRefreshing, startRefresh] = useTransition();
   const [modal, setModal] = useState({ open: false, expense: null });
   const [showCashExpenses, setShowCashExpenses] = useState(false);
+  const [showRevenueSources, setShowRevenueSources] = useState(false);
+
+  // The panel opens under BOTH columns of the Résultat card — below the tall
+  // « Meilleurs clients » list, off-screen — so bring it into view, or the
+  // click looks like it did nothing.
+  useEffect(() => {
+    if (!showRevenueSources) return;
+    document.getElementById("gestion-revenue-sources")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [showRevenueSources]);
 
   const { filters, summary, categories, months, expenses, cashExpenses, truncated, topClients } = data;
   const isWholeSalon = filters.category === "ALL";
@@ -274,7 +288,37 @@ export function GestionClient({ data }) {
         <dl className="mt-5 grid grid-cols-1 gap-y-1.5 text-sm sm:max-w-md">
           {/* From what clients paid (TTC) down to the HT base the margin is
               computed on: the TVA is the State's money, not the salon's. */}
-          <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
+          <div className="-mx-2 rounded-md px-2 py-0.5 transition-colors hover:bg-gray-50 dark:hover:bg-dark-2 print:hidden">
+            <div className="flex items-baseline justify-between gap-6 text-gray-600 dark:text-dark-6">
+              <dt>
+                <button
+                  type="button"
+                  onClick={() => setShowRevenueSources((open) => !open)}
+                  aria-expanded={showRevenueSources}
+                  aria-controls="gestion-revenue-sources"
+                  className="flex items-center gap-1 text-left hover:text-dark dark:hover:text-white"
+                >
+                  <ChevronRight
+                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${showRevenueSources ? "rotate-90" : ""}`}
+                    strokeWidth={2.5}
+                  />
+                  Chiffre d&apos;affaires TTC (encaissé)
+                  <span className="text-xs font-normal text-primary">{showRevenueSources ? "masquer" : "détail"}</span>
+                </button>
+              </dt>
+              <dd className="tabular-nums">{formatEuro(summary.revenueTtc)}</dd>
+            </div>
+            {data.revenueSources?.lines?.length > 0 && (
+              <dd className="pl-[18px] text-xs text-gray-400">
+                {data.revenueSources.lines
+                  .map((line) => `${line.method === "CASH" ? "Espèces" : line.label.split(" (")[0]} ${formatEuro(line.total.ttc)}`)
+                  .join(" · ")}
+              </dd>
+            )}
+          </div>
+          <div className="hidden print:block">
+            <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
+          </div>
           <BreakdownLine label="TVA collectée (reversée à l'État)" value={-summary.revenueVat} />
           <BreakdownLine label="Chiffre d'affaires HT" value={summary.revenueHt} strong />
           <BreakdownLine label="Coût d'achat des produits vendus" value={-summary.costHt} />
@@ -299,6 +343,35 @@ export function GestionClient({ data }) {
         </div>
 
         <TopClients groups={topClients ?? []} topBy={topBy} onTopByChange={changeTopBy} pending={isRefreshing} />
+
+        {/* Full card width, under both columns: the left one is too narrow for the table. */}
+        {showRevenueSources && (
+          <div
+            id="gestion-revenue-sources"
+            className="min-w-0 border-t border-stroke pt-5 dark:border-dark-3 lg:col-span-2 print:hidden"
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-dark dark:text-white">
+                D&apos;où vient le chiffre d&apos;affaires · {formatEuro(summary.revenueTtc)} TTC
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRevenueSources(false);
+                  document.querySelector('[aria-controls="gestion-revenue-sources"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+                }}
+                className="text-xs font-semibold text-primary hover:underline"
+              >
+                Fermer le détail
+              </button>
+            </div>
+            <RevenueSourcesPanel
+              sources={data.revenueSources}
+              filters={filters}
+              revenueTtc={summary.revenueTtc}
+            />
+          </div>
+        )}
       </div>
 
       {/* ── Summary cards ─────────────────────────────────────────────────── */}

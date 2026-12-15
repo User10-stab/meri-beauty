@@ -243,6 +243,34 @@ describe("buildGestionReport", () => {
     expect(report.summary.costHt).toBe(0);
   });
 
+  it("splits the CA by payment method × document, every cell adding up to the CA", async () => {
+    const noInvoice = { appointment: { user: null, staffService: { service: { name: "Soin" } } }, invoice: null };
+    const client = clientMock({
+      transactions: [
+        // Cash with an invoice: Livre de caisse AND Factures — counted once.
+        { id: "t1", amount: 121, paidAt: d(2026, 9, 3), method: "CASH", cashSessionId: "s1", pieceNumber: "R0001", transactionType: "FINAL_PAYMENT", payment: servicePayment },
+        // Cash without an invoice: Livre de caisse + Livre de recettes.
+        { id: "t2", amount: 60.5, paidAt: d(2026, 9, 4), method: "CASH", cashSessionId: "s1", pieceNumber: "R0002", transactionType: "FINAL_PAYMENT", payment: noInvoice },
+        { id: "t3", amount: 242, paidAt: d(2026, 9, 5), method: "CARD", transactionType: "FINAL_PAYMENT", payment: noInvoice },
+        { id: "t4", amount: 24.2, paidAt: d(2026, 9, 6), method: "CARD", transactionType: "REFUND", payment: noInvoice },
+      ],
+    });
+
+    const report = await buildGestionReport(client, normalizeGestionParams({ from: "2026-09-01", to: "2026-09-30" }));
+    const { lines, recettes, factures } = report.revenueSources;
+
+    const cash = lines.find((l) => l.method === "CASH");
+    expect(cash.label).toBe("Espèces (Livre de caisse)");
+    expect(cash.factures).toEqual({ ttc: 121, ht: 100, count: 1 });
+    expect(cash.recettes).toEqual({ ttc: 60.5, ht: 50, count: 1 });
+    // The refund comes off its own method and document.
+    expect(lines.find((l) => l.method === "CARD").recettes).toEqual({ ttc: 217.8, ht: 180, count: 2 });
+    expect(lines.map((l) => l.method)).toEqual(["CASH", "CARD"]);
+
+    expect(recettes.ttc + factures.ttc).toBeCloseTo(report.summary.revenueTtc, 2);
+    expect(report.summary.revenueTtc).toBe(399.3);
+  });
+
   it("does not compute a net profit for a single category — charges are salon-wide", async () => {
     const client = clientMock({ transactions: [] });
     const report = await buildGestionReport(

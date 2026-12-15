@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { allocateExpenseToPeriod, parseSalonExpenseInput } from "@/lib/gestion/expenses";
+import { allocateExpenseToPeriod, isDeductibleExpenseKind, parseSalonExpenseInput } from "@/lib/gestion/expenses";
 import { normalizeGestionParams } from "@/lib/gestion/filters";
 import { buildGestionReport } from "@/lib/gestion/build-gestion-report";
 
@@ -29,12 +29,22 @@ describe("parseSalonExpenseInput", () => {
     expect(data.endDate).toEqual(d(2027, 8, 1));
   });
 
-  it("stores « Estimé » only when explicitly chosen, « Exact » otherwise", () => {
+  it("stores the charge kind, defaulting to « Exact », and keeps a supplier only on stock purchases", () => {
     const base = { category: "OTHER", label: "Comptable", amountTtc: "150", vatRate: 21, isRecurring: true, startMonth: "2026-09" };
-    expect(parseSalonExpenseInput({ ...base, isEstimate: true }).data.isEstimate).toBe(true);
-    expect(parseSalonExpenseInput({ ...base, isEstimate: false }).data.isEstimate).toBe(false);
-    expect(parseSalonExpenseInput({ ...base, isEstimate: "yes" }).data.isEstimate).toBe(false);
-    expect(parseSalonExpenseInput(base).data.isEstimate).toBe(false);
+    expect(parseSalonExpenseInput({ ...base, kind: "ESTIMATE" }).data.kind).toBe("ESTIMATE");
+    expect(parseSalonExpenseInput({ ...base, kind: "WHATEVER" }).data.kind).toBe("EXACT");
+    expect(parseSalonExpenseInput(base).data.kind).toBe("EXACT");
+
+    const stock = parseSalonExpenseInput({ ...base, kind: "STOCK_PURCHASE", supplierName: " Beauté Pro " }).data;
+    expect(stock.kind).toBe("STOCK_PURCHASE");
+    expect(stock.supplierName).toBe("Beauté Pro");
+    expect(parseSalonExpenseInput({ ...base, kind: "EXACT", supplierName: "Beauté Pro" }).data.supplierName).toBeNull();
+  });
+
+  it("never deducts a stock purchase from the profit (it is already in the cost of goods sold)", () => {
+    expect(isDeductibleExpenseKind("EXACT")).toBe(true);
+    expect(isDeductibleExpenseKind("ESTIMATE")).toBe(true);
+    expect(isDeductibleExpenseKind("STOCK_PURCHASE")).toBe(false);
   });
 
   it("rejects bad amounts, unknown VAT rates, and an end month before the start", () => {
@@ -243,6 +253,32 @@ describe("buildGestionReport", () => {
     expect(report.summary.costHt).toBe(0);
   });
 
+  it("splits charges into exact / estimated, and lists stock purchases without deducting them", async () => {
+    const client = clientMock({
+      transactions: [],
+      expenses: [
+        { id: "e1", category: "RENT", label: "Loyer", amountTtc: 1000, vatRate: 0, date: d(2026, 9, 1), isRecurring: true, endDate: null, kind: "EXACT" },
+        { id: "e2", category: "OTHER", label: "Impôts", amountTtc: 250, vatRate: 0, date: d(2026, 9, 1), isRecurring: true, endDate: null, kind: "ESTIMATE" },
+        { id: "e3", category: "OTHER", label: "Achat de stock", amountTtc: 605, vatRate: 21, date: d(2026, 9, 10), isRecurring: false, endDate: null, kind: "STOCK_PURCHASE", supplierName: "Beauté Pro" },
+      ],
+    });
+    const report = await buildGestionReport(client, normalizeGestionParams({ from: "2026-09-01", to: "2026-09-30" }));
+    const { summary } = report;
+
+    expect(summary.chargesExactHt).toBe(1000);
+    expect(summary.chargesEstimatedHt).toBe(250);
+    expect(summary.chargesHt).toBe(1250);
+    expect(summary.stockPurchasesHt).toBe(500);
+    expect(summary.stockPurchasesTtc).toBe(605);
+    // The stock invoice is not in the profit, the charges by category or the month.
+    expect(summary.netProfitHt).toBe(-1250);
+    expect(report.months[0].chargesHt).toBe(1250);
+    expect(summary.chargesByCategory.find((c) => c.category === "OTHER").amountHt).toBe(250);
+
+    const stock = report.expenses.find((e) => e.id === "e3");
+    expect(stock).toMatchObject({ kind: "STOCK_PURCHASE", deductible: false, supplierName: "Beauté Pro", periodAmountHt: 500 });
+  });
+
   it("splits the CA by payment method × document, every cell adding up to the CA", async () => {
     const noInvoice = { appointment: { user: null, staffService: { service: { name: "Soin" } } }, invoice: null };
     const client = clientMock({
@@ -260,7 +296,7 @@ describe("buildGestionReport", () => {
     const { lines, recettes, factures } = report.revenueSources;
 
     const cash = lines.find((l) => l.method === "CASH");
-    expect(cash.label).toBe("Espèces (Livre de caisse)");
+    expect(cash.label).toBe("Espèces — Livre de caisse");
     expect(cash.factures).toEqual({ ttc: 121, ht: 100, count: 1 });
     expect(cash.recettes).toEqual({ ttc: 60.5, ht: 50, count: 1 });
     // The refund comes off its own method and document.
@@ -269,6 +305,23 @@ describe("buildGestionReport", () => {
 
     expect(recettes.ttc + factures.ttc).toBeCloseTo(report.summary.revenueTtc, 2);
     expect(report.summary.revenueTtc).toBe(399.3);
+  });
+
+  it("puts salon cash taken off the till on its own line, so Espèces ties to the Livre de caisse", async () => {
+    const noInvoice = { appointment: { user: null, staffService: { service: { name: "Soin" } } }, invoice: null };
+    const client = clientMock({
+      transactions: [
+        { id: "t1", amount: 60.5, paidAt: d(2026, 9, 3), method: "CASH", cashSessionId: "s1", pieceNumber: "R0001", transactionType: "FINAL_PAYMENT", payment: noInvoice },
+        { id: "t2", amount: 121, paidAt: d(2026, 9, 4), method: "CASH", cashSessionId: null, transactionType: "FINAL_PAYMENT", payment: noInvoice },
+      ],
+    });
+    const report = await buildGestionReport(client, normalizeGestionParams({ from: "2026-09-01", to: "2026-09-30" }));
+    const { lines } = report.revenueSources;
+    expect(lines.map((l) => l.method)).toEqual(["CASH", "CASH_OFF_TILL"]);
+    expect(lines[0].total.ttc).toBe(60.5);
+    expect(lines[1].label).toBe("Espèces — hors caisse");
+    expect(lines[1].total.ttc).toBe(121);
+    expect(lines[0].total.ttc + lines[1].total.ttc).toBe(report.summary.revenueTtc);
   });
 
   it("does not compute a net profit for a single category — charges are salon-wide", async () => {

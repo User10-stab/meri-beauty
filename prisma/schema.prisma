@@ -2559,6 +2559,12 @@ model CashMovement {
   @@index([bankDepositId])
 }
 
+enum SalonExpenseKind {
+  EXACT
+  ESTIMATE
+  STOCK_PURCHASE
+}
+
 enum SalonExpenseCategory {
   RENT // Meri Beauty's own premises rent — not the chair rent staff pay the salon
   ELECTRICITY
@@ -2592,9 +2598,13 @@ model SalonExpense {
   endDate     DateTime?
   note        String?
 
-  // true = « Estimé »: an approximate amount (provision, guess), shown with
-  // its own subtotal on the Gestion page. false = « Exact »: a real bill/contract.
-  isEstimate Boolean @default(false)
+  // EXACT = a real bill/contract, ESTIMATE = an approximate figure — both
+  // subtracted from the net profit. STOCK_PURCHASE = a supplier invoice for
+  // boutique stock: listed for information only, NEVER subtracted, because
+  // the products' purchase price already counts as « coût des produits
+  // vendus » when they sell (subtracting both would count them twice).
+  kind         SalonExpenseKind @default(EXACT)
+  supplierName String?
 
   createdById String
   createdBy   User   @relation("SalonExpenseCreatedBy", fields: [createdById], references: [id])

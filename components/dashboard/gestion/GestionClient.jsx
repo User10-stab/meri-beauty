@@ -65,15 +65,29 @@ function describePeriod(expense) {
   return expense.endDate ? `${start} → ${formatMonthOf(expense.endDate)}` : `depuis ${start}`;
 }
 
-/** « Exact » (green) or « Estimé » (amber) next to a salon charge. */
-function ReliabilityBadge({ estimate }) {
-  return estimate ? (
-    <span className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-      Estimé
-    </span>
-  ) : (
-    <span className="inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
-      Exact
+const KIND_BADGES = {
+  EXACT: {
+    label: "Exact",
+    className: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
+  },
+  ESTIMATE: {
+    label: "Estimé",
+    className: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
+  },
+  STOCK_PURCHASE: {
+    label: "Achat de stock",
+    className: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300",
+  },
+};
+
+/** « Exact » (green), « Estimé » (amber) or « Achat de stock » (blue) next to a salon charge. */
+function KindBadge({ kind }) {
+  const badge = KIND_BADGES[kind] ?? KIND_BADGES.EXACT;
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}
+    >
+      {badge.label}
     </span>
   );
 }
@@ -101,6 +115,7 @@ function downloadGestionCsv(data) {
     ["Charges du salon (HT)", -summary.chargesHt],
     ["  dont exactes", -summary.chargesExactHt],
     ["  dont estimées", -summary.chargesEstimatedHt],
+    ["Achats de stock HT (non déduits)", summary.stockPurchasesHt],
     ["Dépenses de caisse", -summary.cashExpenses],
     ["Bénéfice net", summary.netProfitHt ?? ""],
     [],
@@ -129,15 +144,17 @@ function downloadGestionCsv(data) {
       m.netProfitHt ?? "",
     ]),
     [],
-    ["Charges du salon", "Type", "Fiabilité", "Période", "Montant TTC (€)", "TVA (%)", "Sur la période HT (€)"],
+    ["Charges du salon", "Type", "Nature", "Fournisseur", "Période", "Montant TTC (€)", "TVA (%)", "Sur la période HT (€)", "Déduit du bénéfice"],
     ...expenses.map((e) => [
       e.label,
       e.categoryLabel,
-      e.isEstimate ? "Estimé" : "Exact",
+      e.kindLabel,
+      e.supplierName ?? "",
       describePeriod(e),
       e.amountTtc,
       e.vatRate,
       e.periodAmountHt,
+      e.deductible ? "Oui" : "Non (achat de stock)",
     ]),
     [],
     ["Dépenses de caisse", "Pièce", "Date", "Montant (€)"],
@@ -311,7 +328,7 @@ export function GestionClient({ data }) {
             {data.revenueSources?.lines?.length > 0 && (
               <dd className="pl-[18px] text-xs text-gray-400">
                 {data.revenueSources.lines
-                  .map((line) => `${line.method === "CASH" ? "Espèces" : line.label.split(" (")[0]} ${formatEuro(line.total.ttc)}`)
+                  .map((line) => `${line.label} ${formatEuro(line.total.ttc)}`)
                   .join(" · ")}
               </dd>
             )}
@@ -553,8 +570,13 @@ export function GestionClient({ data }) {
                   <TableCell className="max-w-[280px]">
                     <span className="flex items-center gap-2">
                       <span className="truncate">{expense.label}</span>
-                      <ReliabilityBadge estimate={expense.isEstimate} />
+                      <KindBadge kind={expense.kind} />
                     </span>
+                    {expense.supplierName && (
+                      <span className="block truncate text-xs text-gray-500 dark:text-dark-6">
+                        Fournisseur : {expense.supplierName}
+                      </span>
+                    )}
                     {expense.note && <span className="block truncate text-xs text-gray-400">{expense.note}</span>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
@@ -573,8 +595,16 @@ export function GestionClient({ data }) {
                     {expense.isRecurring && <span className="text-xs text-gray-400"> /mois</span>}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{expense.vatRate} %</TableCell>
-                  <TableCell className={`text-right font-semibold tabular-nums ${NEGATIVE}`}>
-                    −{formatEuro(expense.periodAmountHt)}                  </TableCell>
+                  {expense.deductible ? (
+                    <TableCell className={`text-right font-semibold tabular-nums ${NEGATIVE}`}>
+                      −{formatEuro(expense.periodAmountHt)}
+                    </TableCell>
+                  ) : (
+                    // A stock purchase is not subtracted: plain grey, no minus.
+                    <TableCell className="text-right tabular-nums text-gray-400" title="Non déduit du bénéfice">
+                      {formatEuro(expense.periodAmountHt)}
+                    </TableCell>
+                  )}
                   <TableCell className="print:hidden">
                     <div className="flex justify-end gap-1">
                       <IconButton label="Modifier" onClick={() => setModal({ open: true, expense })}>
@@ -590,7 +620,7 @@ export function GestionClient({ data }) {
               <TableRow className="border-t-2 border-stroke bg-neutral-50 dark:border-dark-3 dark:bg-dark-2">
                 <TableCell colSpan={5}>
                   <span className="inline-flex items-center gap-2">
-                    Charges exactes <ReliabilityBadge estimate={false} />
+                    Charges exactes <KindBadge kind="EXACT" />
                   </span>
                 </TableCell>
                 <TableCell className={`text-right tabular-nums ${summary.chargesExactHt ? NEGATIVE : ""}`}>
@@ -602,7 +632,7 @@ export function GestionClient({ data }) {
               <TableRow className="bg-neutral-50 dark:bg-dark-2">
                 <TableCell colSpan={5}>
                   <span className="inline-flex items-center gap-2">
-                    Charges estimées <ReliabilityBadge estimate />
+                    Charges estimées <KindBadge kind="ESTIMATE" />
                   </span>
                 </TableCell>
                 <TableCell className={`text-right tabular-nums ${summary.chargesEstimatedHt ? NEGATIVE : ""}`}>
@@ -613,9 +643,28 @@ export function GestionClient({ data }) {
               </TableRow>
               <TableRow className="border-t border-stroke bg-neutral-50 font-semibold dark:border-dark-3 dark:bg-dark-2">
                 <TableCell colSpan={5}>Total des charges sur la période</TableCell>
-                <TableCell className={`text-right tabular-nums ${NEGATIVE}`}>−{formatEuro(summary.chargesHt)}</TableCell>
+                <TableCell className={`text-right tabular-nums ${summary.chargesHt ? NEGATIVE : ""}`}>
+                  {summary.chargesHt ? "−" : ""}
+                  {formatEuro(summary.chargesHt)}
+                </TableCell>
                 <TableCell className="print:hidden" />
               </TableRow>
+              {summary.stockPurchasesHt > 0 && (
+                <TableRow className="bg-sky-50/60 dark:bg-sky-500/5">
+                  <TableCell colSpan={5}>
+                    <span className="inline-flex items-center gap-2">
+                      Achats de stock <KindBadge kind="STOCK_PURCHASE" />
+                    </span>
+                    <span className="block text-xs text-gray-500 dark:text-dark-6">
+                      Pour information — non déduits : déjà comptés dans le coût des produits vendus.
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums text-gray-500 dark:text-dark-6">
+                    {formatEuro(summary.stockPurchasesHt)}
+                  </TableCell>
+                  <TableCell className="print:hidden" />
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         )}

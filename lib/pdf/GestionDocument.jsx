@@ -44,7 +44,9 @@ export function GestionDocument({ report }) {
     {
       label: "Charges du salon (HT)",
       value: money(summary.chargesHt),
-      note: `${money(summary.chargesTtc)} TTC · exactes ${money(summary.chargesExactHt)} · estimées ${money(summary.chargesEstimatedHt)}`,
+      note: `${money(summary.chargesTtc)} TTC · exactes ${money(summary.chargesExactHt)} · estimées ${money(summary.chargesEstimatedHt)}${
+        summary.stockPurchasesHt ? ` · achats de stock ${money(summary.stockPurchasesHt)} (non déduits)` : ""
+      }`,
     },
     { label: "Dépenses de caisse", value: money(summary.cashExpenses) },
     isWholeSalon
@@ -209,13 +211,15 @@ export function GestionDocument({ report }) {
           rows={expenses.map((e) => ({
             _key: e.id,
             category: e.categoryLabel,
-            label: `${truncate(e.label, 34)}${e.isEstimate ? " (estimé)" : ""}`,
+            label: `${truncate(e.label, 30)}${
+              e.kind === "ESTIMATE" ? " (estimé)" : e.kind === "STOCK_PURCHASE" ? " (stock, non déduit)" : ""
+            }`,
             period: expensePeriod(e),
             ttc: `${money(e.amountTtc)}${e.isRecurring ? " /mois" : ""}`,
             vat: `${e.vatRate} %`,
-            ht: money(-e.periodAmountHt),
+            ht: e.deductible ? money(-e.periodAmountHt) : money(e.periodAmountHt),
           }))}
-          total={{ category: "Total", ttc: money(summary.chargesTtc), ht: money(-summary.chargesHt) }}
+          total={{ category: "Total déduit", ttc: money(summary.chargesTtc), ht: money(-summary.chargesHt) }}
         />
 
         <SectionTitle>Dépenses de caisse</SectionTitle>

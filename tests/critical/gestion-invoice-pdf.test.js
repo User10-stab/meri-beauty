@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { Document, Image, Page, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import { describe, expect, it } from "vitest";
@@ -40,6 +41,8 @@ describe("Salon expense invoice PDF", () => {
     const totals = "Total TTC : 1 210,00 EUR\nTotal HT : 1 000,00 EUR\n";
     expect(parseSalonExpenseInvoiceText(totals + "Total TVA : 210,00 EUR").vatRate).toBe(21);
     expect(parseSalonExpenseInvoiceText(totals + "Total TVA : 60,00 EUR")).toMatchObject({ amountTtc: null, vatRate: null });
+    expect(parseSalonExpenseInvoiceText(totals + "TVA 21 %   : 60,00 EUR").amountTtc).toBeNull();
+    expect(parseSalonExpenseInvoiceText(totals + "TVA 21 %   :   60,00 EUR").amountTtc).toBeNull();
   });
 
   it("reads a footer laid out as columns, with product prices and a lower outstanding balance above it", async () => {
@@ -83,13 +86,16 @@ describe("Salon expense invoice PDF", () => {
   });
 
   it("reads a raster-only invoice with local OCR and verifies its totals", async () => {
-    const { createCanvas } = await import("@napi-rs/canvas");
+    const { createCanvas, GlobalFonts } = await import("@napi-rs/canvas");
+    const font = fileURLToPath(new URL("../../public/fonts/Satoshi-Regular.ttf", import.meta.url));
+    // Rasterize identical glyphs on Windows and the Linux CI runner.
+    expect(GlobalFonts.registerFromPath(font, "Invoice Test Satoshi")).toBeTruthy();
     const canvas = createCanvas(1200, 1600);
     const context = canvas.getContext("2d");
     context.fillStyle = "white";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.fillStyle = "black";
-    context.font = "36px Arial";
+    context.font = '36px "Invoice Test Satoshi"';
     const lines = [
       "Fournisseur : Atelier Lumière SRL", "Date de la facture : 15/12/2026", "Échéance : 15/01/2027",
       "Total HT : 1 000,00 EUR", "TVA 21 % : 210,00 EUR", "Total TTC : 1 210,00 EUR",

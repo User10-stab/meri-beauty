@@ -260,7 +260,7 @@ describe("buildGestionReport", () => {
     const { lines, recettes, factures } = report.revenueSources;
 
     const cash = lines.find((l) => l.method === "CASH");
-    expect(cash.label).toBe("Espèces (Livre de caisse)");
+    expect(cash.label).toBe("Espèces — Livre de caisse");
     expect(cash.factures).toEqual({ ttc: 121, ht: 100, count: 1 });
     expect(cash.recettes).toEqual({ ttc: 60.5, ht: 50, count: 1 });
     // The refund comes off its own method and document.
@@ -269,6 +269,23 @@ describe("buildGestionReport", () => {
 
     expect(recettes.ttc + factures.ttc).toBeCloseTo(report.summary.revenueTtc, 2);
     expect(report.summary.revenueTtc).toBe(399.3);
+  });
+
+  it("puts salon cash taken off the till on its own line, so Espèces ties to the Livre de caisse", async () => {
+    const noInvoice = { appointment: { user: null, staffService: { service: { name: "Soin" } } }, invoice: null };
+    const client = clientMock({
+      transactions: [
+        { id: "t1", amount: 60.5, paidAt: d(2026, 9, 3), method: "CASH", cashSessionId: "s1", pieceNumber: "R0001", transactionType: "FINAL_PAYMENT", payment: noInvoice },
+        { id: "t2", amount: 121, paidAt: d(2026, 9, 4), method: "CASH", cashSessionId: null, transactionType: "FINAL_PAYMENT", payment: noInvoice },
+      ],
+    });
+    const report = await buildGestionReport(client, normalizeGestionParams({ from: "2026-09-01", to: "2026-09-30" }));
+    const { lines } = report.revenueSources;
+    expect(lines.map((l) => l.method)).toEqual(["CASH", "CASH_OFF_TILL"]);
+    expect(lines[0].total.ttc).toBe(60.5);
+    expect(lines[1].label).toBe("Espèces — hors caisse");
+    expect(lines[1].total.ttc).toBe(121);
+    expect(lines[0].total.ttc + lines[1].total.ttc).toBe(report.summary.revenueTtc);
   });
 
   it("does not compute a net profit for a single category — charges are salon-wide", async () => {

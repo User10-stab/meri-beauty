@@ -9,8 +9,8 @@ import Link from "next/link";
  * Two splits of the same total (see lib/gestion/build-gestion-report.js):
  *   columns — the document it is accounted in: Livre de recettes (no
  *             invoice) or Factures;
- *   rows    — how it was paid: Espèces (= Livre de caisse), Carte, En ligne,
- *             Virement.
+ *   rows    — how it was paid: Espèces — Livre de caisse (on a till
+ *             session), Espèces — hors caisse, Carte, En ligne, Virement.
  * Every cell adds up to the CA; a cash sale with an invoice sits in the
  * Espèces row AND the Factures column, never twice.
  */
@@ -99,10 +99,20 @@ export function RevenueSourcesPanel({ sources, filters, revenueTtc }) {
           </tfoot>
         </table>
       </div>
-      <p className="-mt-3 text-xs text-gray-400">
-        Les espèces sont celles du Livre de caisse. Une vente en espèces avec facture apparaît à la fois dans le Livre de
-        caisse et dans les Factures — elle n&apos;est comptée qu&apos;une fois ici. Remboursements déduits.
-      </p>
+      <div className="-mt-3 space-y-1.5 text-xs text-gray-400">
+        <p>
+          « Espèces — Livre de caisse » correspond au Livre de caisse au centime ; « Espèces — hors caisse » sont des
+          espèces du salon encaissées sans passer par la caisse. Une vente en espèces avec facture apparaît à la fois dans
+          le Livre de caisse et dans les Factures — elle n&apos;est comptée qu&apos;une fois ici. Remboursements déduits.
+        </p>
+        <p>
+          La colonne « Factures » est l&apos;argent <strong className="font-semibold">encaissé</strong> sur la période pour
+          des ventes facturées. Elle ne correspond pas au total de la page Factures, qui additionne les factures{" "}
+          <strong className="font-semibold">émises</strong> sur la période : celles pas encore payées (ex. loyers) y
+          comptent, celles remboursées aussi, et les notes de crédit n&apos;y sont pas déduites. Un acompte payé avant
+          l&apos;émission de sa facture est compté ici à sa date de paiement.
+        </p>
+      </div>
     </div>
   );
 }

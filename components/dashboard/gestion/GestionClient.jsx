@@ -311,7 +311,7 @@ export function GestionClient({ data }) {
             {data.revenueSources?.lines?.length > 0 && (
               <dd className="pl-[18px] text-xs text-gray-400">
                 {data.revenueSources.lines
-                  .map((line) => `${line.method === "CASH" ? "Espèces" : line.label.split(" (")[0]} ${formatEuro(line.total.ttc)}`)
+                  .map((line) => `${line.label} ${formatEuro(line.total.ttc)}`)
                   .join(" · ")}
               </dd>
             )}

@@ -1,0 +1,20 @@
+name: Invoice OCR Linux diagnostics
+on:
+  push:
+    branches: [codex/invoice-ocr-linux]
+permissions:
+  contents: read
+jobs:
+  ocr:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci?schema=public
+      STRIPE_SECRET_KEY: sk_test_ci_placeholder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: ./node_modules/.bin/vitest run tests/critical/gestion-invoice-pdf.test.js --reporter=verbose

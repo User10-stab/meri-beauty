@@ -117,8 +117,12 @@ describe("Gestion exports", () => {
     const synth = workbook.getWorksheet("Synthèse");
     expect(findRow(synth, "SOLDE MABON").getCell(2).value).toBe(2);
     expect(findRow(synth, "TVA collectée").getCell(2).value).toBe(996.29);
-    // A monthly rent on the period counts in full (no prorata).
-    expect(findRow(workbook.getWorksheet("Charges du salon"), "Loyer du salon").getCell(7).value).toBe(1700);
+    // A monthly rent on the period counts in full (no prorata). Columns:
+    // Type, Libellé, Nature, Fournisseur, Période, Montant TTC, TVA,
+    // Sur la période TTC, Sur la période HT, Déduit — 0 % VAT, so HT = TTC.
+    const rent = findRow(workbook.getWorksheet("Charges du salon"), "Loyer du salon");
+    expect(rent.getCell(8).value).toBe(1700);
+    expect(rent.getCell(9).value).toBe(1700);
   });
 
   it("the PDF renders", async () => {

@@ -34,10 +34,11 @@ function expensePeriod(expense) {
 export function GestionDocument({ report }) {
   const { filters, summary, categories, months, expenses, cashExpenses, truncated, generatedAt, topClients = [] } = report;
   const isWholeSalon = filters.category === "ALL";
+  const comparison = summary.periodComparison;
 
   const kpis = [
     { label: "Chiffre d'affaires TTC", value: money(summary.revenueTtc), note: "Encaissé, TVA comprise" },
-    { label: "TVA collectée", value: money(summary.revenueVat), note: "À reverser à l'État" },
+    { label: "TVA reçue sur les ventes", value: money(summary.revenueVat), note: "Remboursements déduits" },
     { label: "Chiffre d'affaires HT", value: money(summary.revenueHt) },
     { label: "Coût des produits vendus", value: money(summary.costHt) },
     { label: "Marge brute", value: money(summary.grossMarginHt), note: summary.grossMarginRate != null ? `${rate(summary.grossMarginRate)} du CA` : undefined },
@@ -87,6 +88,26 @@ export function GestionDocument({ report }) {
         )}
 
         <Kpis items={kpis} />
+
+        {comparison && (
+          <>
+            <SectionTitle>Synthèse TVA</SectionTitle>
+            <Kpis items={[
+              { label: "TVA reçue sur les ventes", value: money(summary.revenueVat) },
+              { label: "TVA fournisseurs", value: money(comparison.supplierVat), note: "Achats de stock et charges réelles" },
+              { label: "TVA récupérable confirmée", value: money(comparison.recoverableVat) },
+              { label: "Solde TVA estimé", value: money(comparison.estimatedVatBalance), note: `${money(comparison.unconfirmedVat)} de TVA à confirmer` },
+            ]} />
+
+            <SectionTitle>Écart de gestion (HT)</SectionTitle>
+            <Kpis items={[
+              { label: "Ventes HT", value: money(summary.revenueHt) },
+              { label: "Achats de stock fournisseurs HT", value: money(-summary.stockPurchasesHt) },
+              { label: "Charges estimées HT", value: money(-summary.chargesEstimatedHt) },
+              { label: "Écart HT", value: money(comparison.differenceHt), color: tint(comparison.differenceHt) },
+            ]} />
+          </>
+        )}
 
         <SectionTitle>Par mois</SectionTitle>
         <ReportTable

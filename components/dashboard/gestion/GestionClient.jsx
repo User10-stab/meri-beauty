@@ -100,6 +100,7 @@ function escapeCsv(value) {
 /** Exports exactly the figures on screen — same payload, no second query. */
 function downloadGestionCsv(data) {
   const { filters, summary, categories, months, expenses, cashExpenses } = data;
+  const comparison = summary.periodComparison;
   const lines = [
     ["Gestion — Meri Beauty"],
     ["Période", `du ${filters.from} au ${filters.to}`],
@@ -118,6 +119,21 @@ function downloadGestionCsv(data) {
     ["Achats de stock HT (non déduits)", summary.stockPurchasesHt],
     ["Dépenses de caisse", -summary.cashExpenses],
     ["Bénéfice net", summary.netProfitHt ?? ""],
+    ...(comparison ? [
+      [],
+      ["Synthèse TVA", "Montant (€)"],
+      ["TVA reçue sur les ventes", summary.revenueVat],
+      ["TVA fournisseurs", comparison.supplierVat],
+      ["TVA récupérable confirmée", comparison.recoverableVat],
+      ["TVA à confirmer", comparison.unconfirmedVat],
+      ["Solde TVA estimé", comparison.estimatedVatBalance],
+      [],
+      ["Écart de gestion (HT)", "Montant (€)"],
+      ["Ventes HT", summary.revenueHt],
+      ["Achats de stock fournisseurs HT", -summary.stockPurchasesHt],
+      ["Charges estimées HT", -summary.chargesEstimatedHt],
+      ["Écart HT", comparison.differenceHt],
+    ] : []),
     [],
     ["Origine du CA (TTC)", "Livre de recettes (sans facture)", "Factures", "Total"],
     ...(data.revenueSources?.lines ?? []).map((l) => [l.label, l.recettes.ttc, l.factures.ttc, l.total.ttc]),
@@ -202,6 +218,7 @@ export function GestionClient({ data }) {
 
   const { filters, summary, categories, months, expenses, cashExpenses, truncated, topClients } = data;
   const isWholeSalon = filters.category === "ALL";
+  const comparison = summary.periodComparison;
   // Excel / PDF are re-built server-side for exactly the period and category on screen.
   const topBy = filters.topBy === "count" ? "count" : "amount";
   const exportQuery = new URLSearchParams({ from: filters.from, to: filters.to, category: filters.category, topBy }).toString();
@@ -336,7 +353,7 @@ export function GestionClient({ data }) {
           <div className="hidden print:block">
             <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
           </div>
-          <BreakdownLine label="TVA collectée (reversée à l'État)" value={-summary.revenueVat} />
+          <BreakdownLine label="TVA reçue sur les ventes" value={-summary.revenueVat} />
           <BreakdownLine label="Chiffre d'affaires HT" value={summary.revenueHt} strong />
           <BreakdownLine label="Coût d'achat des produits vendus" value={-summary.costHt} />
           <BreakdownLine label="Marge brute" value={summary.grossMarginHt} strong />
@@ -391,6 +408,37 @@ export function GestionClient({ data }) {
         )}
       </div>
 
+      {comparison ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 print:grid-cols-2">
+          <Section title="Synthèse TVA" subtitle="Ventes encaissées, achats de stock et charges réelles de la période.">
+            <div className="space-y-2 px-6 py-4 text-sm print:px-0">
+              <dl className="space-y-2">
+                <BreakdownLine label="TVA reçue sur les ventes" value={summary.revenueVat} />
+                <BreakdownLine label="TVA fournisseurs" value={comparison.supplierVat} />
+                <BreakdownLine label="TVA récupérable confirmée" value={-comparison.recoverableVat} />
+                <BreakdownLine label="Solde TVA estimé" value={comparison.estimatedVatBalance} strong tone={false} />
+              </dl>
+              <p className="text-xs text-gray-500 dark:text-dark-6">
+                TVA reçue moins TVA récupérable confirmée.
+                {comparison.unconfirmedVat > 0 && ` ${formatEuro(comparison.unconfirmedVat)} de TVA fournisseur à confirmer dans les charges.`}
+              </p>
+            </div>
+          </Section>
+          <Section title="Écart de gestion (HT)" subtitle="Ventes − achats fournisseurs − charges estimées.">
+            <dl className="space-y-2 px-6 py-4 text-sm print:px-0">
+              <BreakdownLine label="Ventes HT" value={summary.revenueHt} />
+              <BreakdownLine label="Achats de stock fournisseurs HT" value={-summary.stockPurchasesHt} />
+              <BreakdownLine label="Charges estimées HT" value={-summary.chargesEstimatedHt} />
+              <BreakdownLine label="Écart HT" value={comparison.differenceHt} strong />
+            </dl>
+          </Section>
+        </div>
+      ) : (
+        <p className="text-sm text-gray-500 dark:text-dark-6">
+          Choisissez « Toutes les catégories » pour afficher le solde TVA et l’écart de gestion HT du salon.
+        </p>
+      )}
+
       {/* ── Summary cards ─────────────────────────────────────────────────── */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4 print:gap-2">
         {/* What the clients actually paid, TVA included — the figure that
@@ -405,7 +453,7 @@ export function GestionClient({ data }) {
           icon={<Landmark size={20} />}
           label="TVA collectée"
           value={formatEuro(summary.revenueVat)}
-          note="À reverser à l'État — ne fait pas partie de la marge"
+          note="Sur les ventes encaissées, remboursements déduits"
         />
         <StatCard
           icon={<Euro size={20} />}
@@ -599,7 +647,14 @@ export function GestionClient({ data }) {
                     {formatEuro(expense.amountTtc)}
                     {expense.isRecurring && <span className="text-xs text-gray-400"> /mois</span>}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{expense.vatRate} %</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {formatRate(expense.vatRate)}
+                    {expense.kind !== "ESTIMATE" && expense.vatRate > 0 && (
+                      <span className="block text-xs text-gray-500 dark:text-dark-6">
+                        {expense.vatDeductionRate == null ? "À confirmer" : `${formatRate(expense.vatDeductionRate)} récupérable`}
+                      </span>
+                    )}
+                  </TableCell>
                   {expense.deductible ? (
                     <TableCell className={`text-right font-semibold tabular-nums ${NEGATIVE}`}>
                       −{formatEuro(expense.periodAmountHt)}
@@ -935,7 +990,7 @@ function TopClients({ groups, topBy, onTopByChange, pending }) {
   );
 }
 
-function BreakdownLine({ label, value, strong = false, hint = null }) {
+function BreakdownLine({ label, value, strong = false, hint = null, tone = true }) {
   return (
     <div
       className={`flex items-baseline justify-between gap-6 ${
@@ -946,7 +1001,7 @@ function BreakdownLine({ label, value, strong = false, hint = null }) {
         {label}
         {hint && <span className="ml-1.5 text-xs font-normal text-gray-400">({hint})</span>}
       </dt>
-      <dd className={`tabular-nums ${strong ? signTint(value) : ""}`}>{value == null ? "—" : formatEuro(value)}</dd>
+      <dd className={`shrink-0 tabular-nums ${strong && tone ? signTint(value) : ""}`}>{value == null ? "—" : formatEuro(value)}</dd>
     </div>
   );
 }

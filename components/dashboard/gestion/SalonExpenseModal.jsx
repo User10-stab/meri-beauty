@@ -33,6 +33,7 @@ function emptyForm() {
     label: SALON_EXPENSE_CATEGORY_LABELS.RENT,
     amountTtc: "",
     vatRate: DEFAULT_VAT.RENT,
+    vatDeductionRate: "",
     isRecurring: true,
     date: todayInput(),
     dueDate: "",
@@ -98,6 +99,7 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
       label: expense.label,
       amountTtc: String(expense.amountTtc),
       vatRate: expense.vatRate,
+      vatDeductionRate: expense.vatDeductionRate == null ? "" : String(expense.vatDeductionRate).replace(".", ","),
       isRecurring: expense.isRecurring,
       date: toDateInput(expense.date),
       dueDate: expense.dueDate ? new Date(expense.dueDate).toISOString().slice(0, 10) : "",
@@ -172,6 +174,7 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
           label: hasDefaultLabel ? (supplierName ?? SALON_EXPENSE_CATEGORY_LABELS[category]) : current.label,
           amountTtc: amountTtc?.replace(".", ",") ?? "",
           vatRate: vatRate ?? "",
+          vatDeductionRate: "",
           supplierName: supplierName ?? "",
           date: date ?? "",
           dueDate: dueDate ?? "",
@@ -413,6 +416,27 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
                   </p>
                 )}
               </fieldset>
+
+              {form.kind !== "ESTIMATE" && form.vatRate > 0 && (
+                <div>
+                  <label htmlFor="expense-vat-deduction" className={labelClass}>Part de TVA récupérable (%)</label>
+                  <input
+                    id="expense-vat-deduction"
+                    type="text"
+                    inputMode="decimal"
+                    value={form.vatDeductionRate}
+                    onChange={(event) => set({ vatDeductionRate: event.target.value })}
+                    className={inputClass}
+                    placeholder="À confirmer"
+                    aria-describedby="expense-vat-deduction-hint"
+                    aria-invalid={Boolean(errors.vatDeductionRate)}
+                  />
+                  <p id="expense-vat-deduction-hint" className="mt-1 text-xs text-gray-500 dark:text-dark-6">
+                    100 % si la TVA est entièrement récupérable, 0 % si elle ne l’est pas. Laissez vide si la part reste à confirmer.
+                  </p>
+                  {errors.vatDeductionRate && <p className="mt-1 text-xs font-medium text-red-600">{errors.vatDeductionRate}</p>}
+                </div>
+              )}
 
               {preview && (
                 <p className="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-gray-600 dark:bg-dark-2 dark:text-dark-6">

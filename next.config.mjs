@@ -58,6 +58,14 @@ const CSP = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // OCR runs in a Node worker and loads its language files from installed packages.
+  serverExternalPackages: [
+    "@napi-rs/canvas",
+    "@tesseract.js-data/eng",
+    "@tesseract.js-data/fra",
+    "@tesseract.js-data/nld",
+    "tesseract.js",
+  ],
   // Allow ~10 MB final optimized files via API route + Server Actions.
   // Multipart/full-file encoding can inflate size slightly, so allow 15 MB.
   experimental: {

@@ -589,6 +589,11 @@ export function GestionClient({ data }) {
                       )}
                       {describePeriod(expense)}
                     </span>
+                    {expense.dueDate && (
+                      <span className="block text-xs text-gray-500 dark:text-dark-6">
+                        Échéance {formatDate(expense.dueDate)}
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatEuro(expense.amountTtc)}
@@ -715,15 +720,16 @@ export function GestionClient({ data }) {
         )}
       </Section>
 
-      <SalonExpenseModal
-        open={modal.open}
-        expense={modal.expense}
-        onClose={() => setModal({ open: false, expense: null })}
-        onSaved={() => {
-          setModal({ open: false, expense: null });
-          startRefresh(() => router.refresh());
-        }}
-      />
+      {modal.open && (
+        <SalonExpenseModal
+          expense={modal.expense}
+          onClose={() => setModal({ open: false, expense: null })}
+          onSaved={() => {
+            setModal({ open: false, expense: null });
+            startRefresh(() => router.refresh());
+          }}
+        />
+      )}
     </div>
   );
 }

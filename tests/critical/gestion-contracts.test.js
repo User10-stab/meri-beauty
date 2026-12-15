@@ -29,7 +29,7 @@ describe("parseSalonExpenseInput", () => {
     expect(data.endDate).toEqual(d(2027, 8, 1));
   });
 
-  it("stores the charge kind, defaulting to « Exact », and keeps a supplier only on stock purchases", () => {
+  it("stores the charge kind, defaulting to « Exact », and accepts suppliers on all charges", () => {
     const base = { category: "OTHER", label: "Comptable", amountTtc: "150", vatRate: 21, isRecurring: true, startMonth: "2026-09" };
     expect(parseSalonExpenseInput({ ...base, kind: "ESTIMATE" }).data.kind).toBe("ESTIMATE");
     expect(parseSalonExpenseInput({ ...base, kind: "WHATEVER" }).data.kind).toBe("EXACT");
@@ -38,7 +38,17 @@ describe("parseSalonExpenseInput", () => {
     const stock = parseSalonExpenseInput({ ...base, kind: "STOCK_PURCHASE", supplierName: " Beauté Pro " }).data;
     expect(stock.kind).toBe("STOCK_PURCHASE");
     expect(stock.supplierName).toBe("Beauté Pro");
-    expect(parseSalonExpenseInput({ ...base, kind: "EXACT", supplierName: "Beauté Pro" }).data.supplierName).toBeNull();
+    expect(parseSalonExpenseInput({ ...base, kind: "EXACT", supplierName: "Beauté Pro" }).data.supplierName).toBe("Beauté Pro");
+  });
+
+  it("keeps the payment deadline separate from the invoice date and rejects invalid dates", () => {
+    const invoice = { category: "OTHER", label: "Facture", amountTtc: "121", vatRate: 21, date: "2026-12-15" };
+    const { data } = parseSalonExpenseInput({ ...invoice, dueDate: "2027-01-15" });
+    expect(data.date).toEqual(d(2026, 12, 15));
+    expect(data.dueDate.toISOString()).toBe("2027-01-15T00:00:00.000Z");
+    expect(parseSalonExpenseInput(invoice).data.dueDate).toBeNull();
+    expect(parseSalonExpenseInput({ ...invoice, dueDate: "2027-01-00", vatRate: "" }).errors)
+      .toMatchObject({ dueDate: expect.any(String), vatRate: expect.any(String) });
   });
 
   it("never deducts a stock purchase from the profit (it is already in the cost of goods sold)", () => {

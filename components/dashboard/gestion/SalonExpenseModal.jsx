@@ -68,6 +68,7 @@ const PDF_REVIEW_MESSAGES = {
   competing: "Plusieurs totaux TTC ont été trouvés. Vérifiez la facture avant de choisir.",
   inconsistent: "Les montants relevés ne permettent pas de confirmer le TTC. Vérifiez la facture.",
   partial: "Certaines pages n’ont pas pu être lues. Vérifiez les montants sur la facture.",
+  uncertain: "L’IA n’est pas sûre de certains montants. Vérifiez-les sur la facture.",
 };
 
 function formatEuro(value) {
@@ -248,7 +249,7 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
                 {pdf?.status === "ready" && (
                   <div className="space-y-2 break-words text-sm text-gray-600 dark:text-dark-6">
                     <div role="status">
-                      <p>{pdf.fileName} · {pdf.review?.ocr ? "Lu par OCR. " : ""}Vérifiez les champs préremplis.</p>
+                      <p>{pdf.fileName} · {pdf.review?.ai ? "Lu par l’IA. " : pdf.review?.ocr ? "Lu par OCR. " : ""}Vérifiez les champs préremplis.</p>
                       {pdf.missing.length > 0 && <p>Champs à vérifier : {pdf.missing.join(", ")}.</p>}
                       {pdf.review?.reason && <p className="mt-1 font-medium">{PDF_REVIEW_MESSAGES[pdf.review.reason]}</p>}
                       {pdf.review?.vatMultiple && <p>Plusieurs taux de TVA ont été trouvés. Vérifiez la TVA avant d’ajouter la charge.</p>}

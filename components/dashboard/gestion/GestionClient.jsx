@@ -214,6 +214,12 @@ export function GestionClient({ data }) {
     startRefresh(() => router.push(`/dashboard/gestion?${params.toString()}`, { scroll: false }));
   }
   const headline = isWholeSalon ? summary.netProfitHt : summary.grossMarginHt;
+  // Real supplier side of the result: products sold + exact charges + till
+  // expenses. Estimated charges have their own section; stock purchases are
+  // never deducted. Ventes HT − this − estimées = bénéfice net.
+  const suppliersHt = isWholeSalon
+    ? Math.round((summary.costHt + summary.chargesExactHt + summary.cashExpenses) * 100) / 100
+    : summary.costHt;
 
   async function handleDelete(expense) {
     const ok = await confirm(`Supprimer la charge « ${expense.label} » ? Elle ne sera plus déduite d'aucune période.`, {
@@ -304,49 +310,69 @@ export function GestionClient({ data }) {
           {isWholeSalon && summary.netMarginRate != null && ` · ${formatRate(summary.netMarginRate)} du chiffre d'affaires`}
         </p>
 
-        <dl className="mt-5 grid grid-cols-1 gap-y-1.5 text-sm sm:max-w-md">
-          {/* From what clients paid (TTC) down to the HT base the margin is
-              computed on: the TVA is the State's money, not the salon's. */}
-          <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
-          {origins && (
-            <div className="ml-1 space-y-1 border-l-2 border-stroke pb-1 pl-3 dark:border-dark-3">
-              <OriginLine label="Caisse" origin={origins.caisse} href={`/dashboard/boutique/caisse?${period}`} />
-              <OriginLine label="Recettes" origin={origins.recettes} href={`/dashboard/livre-de-recettes?${period}`} />
-              <OriginLine label="Factures" origin={origins.factures} href={`/dashboard/factures?${period}`} />
-            </div>
-          )}
-          <BreakdownLine label="TVA reçue sur les ventes" value={-summary.revenueVat} />
-          <BreakdownLine label="Chiffre d'affaires HT" value={summary.revenueHt} strong />
-          <BreakdownLine label="Coût d'achat des produits vendus" value={-summary.costHt} />
-          <BreakdownLine label="Marge brute" value={summary.grossMarginHt} strong />
+        <div className="mt-5 space-y-5 text-sm sm:max-w-md">
+          {/* ── Ventes: what clients paid (TTC) down to the HT base. The TVA
+              is the State's money, not the salon's. */}
+          <BreakdownSection title="Ventes">
+            <BreakdownLine label="Chiffre d'affaires TTC (encaissé)" value={summary.revenueTtc} />
+            {origins && (
+              <div className="ml-1 space-y-1 border-l-2 border-stroke pb-1 pl-3 dark:border-dark-3">
+                <OriginLine label="Caisse" origin={origins.caisse} href={`/dashboard/boutique/caisse?${period}`} />
+                <OriginLine label="Recettes" origin={origins.recettes} href={`/dashboard/livre-de-recettes?${period}`} />
+                <OriginLine label="Factures" origin={origins.factures} href={`/dashboard/factures?${period}`} />
+              </div>
+            )}
+            <BreakdownLine label="TVA reçue sur les ventes" value={-summary.revenueVat} />
+            <BreakdownLine label="Ventes HT" value={summary.revenueHt} strong />
+          </BreakdownSection>
+
+          {/* ── Fournisseurs: real invoices only. Stock purchases and supplier
+              TVA are shown for information, outside the HT total: stock is
+              already in the cost of goods sold when it sells. */}
+          <BreakdownSection title="Fournisseurs" subtitle="factures réelles">
+            <BreakdownLine label="Coût d'achat des produits vendus" value={-summary.costHt} />
+            {isWholeSalon && (
+              <>
+                <BreakdownLine label="Charges réelles (loyer, électricité…)" value={-summary.chargesExactHt} />
+                {summary.cashExpenses !== 0 && (
+                  <BreakdownLine label="Dépenses de caisse" value={-summary.cashExpenses} />
+                )}
+                <BreakdownLine label="Achats de stock (non déduits)" value={summary.stockPurchasesHt} info />
+                {comparison && <BreakdownLine label="TVA fournisseurs" value={comparison.supplierVat} info />}
+              </>
+            )}
+            <BreakdownLine label="Total fournisseurs HT" value={-suppliersHt} strong />
+          </BreakdownSection>
+
           {isWholeSalon ? (
             <>
-              <BreakdownLine
-                label="Charges du salon (HT)"
-                value={-summary.chargesHt}
-                hint={summary.chargesTtc !== summary.chargesHt ? `${formatEuro(summary.chargesTtc)} TTC` : null}
-              />
-              <BreakdownLine label="Dépenses de caisse" value={-summary.cashExpenses} />
-              <BreakdownLine label="Bénéfice net" value={summary.netProfitHt} strong />
+              <BreakdownSection title="Charges estimées">
+                <BreakdownLine label="Charges estimées HT" value={-summary.chargesEstimatedHt} />
+              </BreakdownSection>
+
+              <dl className="grid grid-cols-1 gap-y-1.5 border-t-2 border-dark pt-2 dark:border-white/60">
+                <BreakdownLine
+                  label="Bénéfice net"
+                  hint="ventes − fournisseurs − estimées"
+                  value={summary.netProfitHt}
+                  strong
+                  bare
+                />
+                {comparison && <BreakdownLine label="Solde TVA" value={comparison.vatBalance} tone={false} />}
+              </dl>
             </>
           ) : (
-            <div className="pt-2 text-xs text-gray-400">
-              Les charges du salon ne sont pas réparties par catégorie : choisissez « Toutes les catégories » pour voir
-              le bénéfice net.
+            <div className="space-y-1.5">
+              <dl className="border-t-2 border-dark pt-2 dark:border-white/60">
+                <BreakdownLine label="Marge brute" value={summary.grossMarginHt} strong bare />
+              </dl>
+              <p className="text-xs text-gray-400">
+                Les charges du salon ne sont pas réparties par catégorie : choisissez « Toutes les catégories » pour
+                voir le bénéfice net.
+              </p>
             </div>
           )}
-        </dl>
-
-        {comparison && (
-          <div className="mt-6 sm:max-w-md">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-dark-6">TVA</p>
-            <dl className="mt-2 grid grid-cols-1 gap-y-1.5 text-sm">
-              <BreakdownLine label="TVA reçue sur les ventes" value={summary.revenueVat} />
-              <BreakdownLine label="TVA fournisseurs" value={-comparison.supplierVat} />
-              <BreakdownLine label="Solde TVA" value={comparison.vatBalance} strong tone={false} />
-            </dl>
-          </div>
-        )}
+        </div>
         </div>
 
         <TopClients groups={topClients ?? []} topBy={topBy} onTopByChange={changeTopBy} pending={isRefreshing} />
@@ -814,13 +840,32 @@ function TopClients({ groups, topBy, onTopByChange, pending }) {
   );
 }
 
-function BreakdownLine({ label, value, strong = false, hint = null, tone = true }) {
+/** A titled group of the Résultat breakdown (Ventes, Fournisseurs, Charges estimées). */
+function BreakdownSection({ title, subtitle = null, children }) {
   return (
-    <div
-      className={`flex items-baseline justify-between gap-6 ${
-        strong ? "border-t border-stroke pt-1.5 font-semibold text-dark dark:border-dark-3 dark:text-white" : "text-gray-600 dark:text-dark-6"
-      }`}
-    >
+    <div>
+      <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-dark-6">
+        {title}
+        {subtitle && <span className="ml-1.5 font-normal normal-case tracking-normal text-gray-400">({subtitle})</span>}
+      </p>
+      <dl className="grid grid-cols-1 gap-y-1.5">{children}</dl>
+    </div>
+  );
+}
+
+/**
+ * One line of the Résultat breakdown. `info` = shown for information but not
+ * part of any total (muted, italic). `bare` = a strong line without its own
+ * top border (the caller draws the separator).
+ */
+function BreakdownLine({ label, value, strong = false, hint = null, tone = true, info = false, bare = false }) {
+  const style = strong
+    ? `${bare ? "" : "border-t border-stroke pt-1.5 dark:border-dark-3"} font-semibold text-dark dark:text-white`
+    : info
+      ? "italic text-gray-400 dark:text-dark-6"
+      : "text-gray-600 dark:text-dark-6";
+  return (
+    <div className={`flex items-baseline justify-between gap-6 ${style}`}>
       <dt>
         {label}
         {hint && <span className="ml-1.5 text-xs font-normal text-gray-400">({hint})</span>}

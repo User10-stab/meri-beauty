@@ -122,14 +122,19 @@ function downloadGestionCsv(data) {
       [],
       ["TVA", "Montant (€)"],
       ["TVA reçue sur les ventes", summary.revenueVat],
+      ...(data.revenueOrigins ? [
+        ["  dont Caisse", data.revenueOrigins.caisse.vat],
+        ["  dont Recettes", data.revenueOrigins.recettes.vat],
+        ["  dont Factures", data.revenueOrigins.factures.vat],
+      ] : []),
       ["TVA fournisseurs", -comparison.supplierVat],
       ["Solde TVA", comparison.vatBalance],
     ] : []),
     [],
-    ["Origine du CA", "TTC (€)"],
-    ["Caisse", data.revenueOrigins?.caisse.ttc ?? ""],
-    ["Recettes", data.revenueOrigins?.recettes.ttc ?? ""],
-    ["Factures", data.revenueOrigins?.factures.ttc ?? ""],
+    ["Origine du CA", "TTC (€)", "TVA (€)"],
+    ["Caisse", data.revenueOrigins?.caisse.ttc ?? "", data.revenueOrigins?.caisse.vat ?? ""],
+    ["Recettes", data.revenueOrigins?.recettes.ttc ?? "", data.revenueOrigins?.recettes.vat ?? ""],
+    ["Factures", data.revenueOrigins?.factures.ttc ?? "", data.revenueOrigins?.factures.vat ?? ""],
     [],
     ["Par catégorie", "Écritures", "CA HT (€)", "Coût produits (€)", "Marge brute (€)", "Taux (%)"],
     ...categories.map((c) => [c.label, c.count, c.revenueHt, c.costHt, c.marginHt, c.marginRate ?? ""]),
@@ -323,6 +328,13 @@ export function GestionClient({ data }) {
               </div>
             )}
             <BreakdownLine label="TVA reçue sur les ventes" value={-summary.revenueVat} />
+            {origins && (
+              <div className="ml-1 space-y-1 border-l-2 border-stroke pb-1 pl-3 dark:border-dark-3">
+                <VatOriginLine label="Caisse" vat={origins.caisse.vat} />
+                <VatOriginLine label="Recettes" vat={origins.recettes.vat} />
+                <VatOriginLine label="Factures" vat={origins.factures.vat} />
+              </div>
+            )}
             <BreakdownLine label="Ventes HT" value={summary.revenueHt} strong />
           </BreakdownSection>
 
@@ -898,6 +910,16 @@ function OriginLine({ label, origin, href }) {
           {origin.methods.map((m) => `${m.label} ${formatEuro(m.ttc)}`).join(" · ")}
         </dd>
       )}
+    </div>
+  );
+}
+
+/** The TVA received on one of Caisse / Recettes / Factures — the three add up to « TVA reçue sur les ventes ». */
+function VatOriginLine({ label, vat }) {
+  return (
+    <div className="flex items-baseline justify-between gap-6 text-gray-600 dark:text-dark-6">
+      <dt>{label}</dt>
+      <dd className="shrink-0 tabular-nums">{formatEuro(-(vat ?? 0))}</dd>
     </div>
   );
 }

@@ -364,6 +364,13 @@ describe("buildGestionReport", () => {
     expect(rec).toMatchObject({ ttc: 217.8, count: 2 });
     expect(fac).toMatchObject({ ttc: 121, count: 1 });
     expect(caisse.ttc + rec.ttc + fac.ttc).toBeCloseTo(report.summary.revenueTtc, 2);
+
+    // TVA reçue split the same way (refund included in Recettes), adding up to the total.
+    expect(caisse.vat).toBe(10.5);
+    expect(rec.vat).toBe(37.8);
+    expect(fac.vat).toBe(21);
+    expect(report.summary.revenueVat).toBe(69.3);
+    expect(Math.round((caisse.vat + rec.vat + fac.vat) * 100)).toBe(Math.round(report.summary.revenueVat * 100));
   });
 
   it("puts salon cash taken off the till on its own line, so Espèces ties to the Livre de caisse", async () => {

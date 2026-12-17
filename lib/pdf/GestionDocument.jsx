@@ -44,7 +44,13 @@ export function GestionDocument({ report }) {
         ? `Caisse ${money(report.revenueOrigins.caisse.ttc)} · Recettes ${money(report.revenueOrigins.recettes.ttc)} · Factures ${money(report.revenueOrigins.factures.ttc)}`
         : "Encaissé, TVA comprise",
     },
-    { label: "TVA reçue sur les ventes", value: money(summary.revenueVat), note: "Remboursements déduits" },
+    {
+      label: "TVA reçue sur les ventes",
+      value: money(summary.revenueVat),
+      note: report.revenueOrigins
+        ? `Caisse ${money(report.revenueOrigins.caisse.vat)} · Recettes ${money(report.revenueOrigins.recettes.vat)} · Factures ${money(report.revenueOrigins.factures.vat)}`
+        : "Remboursements déduits",
+    },
     { label: "Chiffre d'affaires HT", value: money(summary.revenueHt) },
     { label: "Coût des produits vendus", value: money(summary.costHt) },
     { label: "Marge brute", value: money(summary.grossMarginHt), note: summary.grossMarginRate != null ? `${rate(summary.grossMarginRate)} du CA` : undefined },

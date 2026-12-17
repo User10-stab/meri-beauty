@@ -46,6 +46,28 @@ describe("Salon expense invoice PDF", () => {
     expect(parseSalonExpenseInvoiceText(totals + "TVA 21 %   :   60,00 EUR").amountTtc).toBeNull();
   });
 
+  it("reads English and German invoices without any French label", () => {
+    expect(parseSalonExpenseInvoiceText([
+      "Glow Supplies Ltd", "Invoice no. 4411", "Invoice date: December 1, 2026", "Due date: 12/31/2026",
+      "Subtotal: 100.00 EUR", "VAT 21%: 21.00 EUR", "Total due: 121.00 EUR",
+    ].join("\n"))).toEqual({ amountTtc: "121.00", vatRate: 21, supplierName: "Glow Supplies Ltd", date: "2026-12-01", dueDate: "2026-12-31" });
+
+    expect(parseSalonExpenseInvoiceText([
+      "Kosmetik Handel GmbH", "Rechnungsdatum: 3. Dezember 2026", "Zahlbar bis: 17.12.2026",
+      "Nettobetrag: 200,00 €", "MwSt 21 %: 42,00 €", "Gesamtbetrag: 242,00 €",
+    ].join("\n"))).toEqual({ amountTtc: "242.00", vatRate: 21, supplierName: "Kosmetik Handel GmbH", date: "2026-12-03", dueDate: "2026-12-17" });
+  });
+
+  it("never takes a total in another currency for euros", () => {
+    const usd = parseSalonExpenseInvoiceText([
+      "Beauty Tools Inc", "Invoice date: 11/30/2026", "All amounts in USD", "Subtotal: 100.00", "Total due: 108.00",
+    ].join("\n"));
+    expect(usd.amountTtc).toBeNull();
+    expect(usd.date).toBe("2026-11-30");
+    // A euro invoice that merely mentions a dollar figure is still read.
+    expect(parseSalonExpenseInvoiceText("Total TTC : 121,00 EUR\nTaux indicatif : 1 EUR = 1,08 USD").amountTtc).toBe("121.00");
+  });
+
   it("reads a footer laid out as columns, with product prices and a lower outstanding balance above it", async () => {
     const table = [
       ["Produit", "Quantité", "Montant HT", "Total TTC"],

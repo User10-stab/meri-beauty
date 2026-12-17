@@ -13,6 +13,14 @@ import { StarIcon } from "./icons";
  * Every review is shown, with or without a written comment. Tabs split them
  * by type (prestations, ateliers & événements, formations); the default tab
  * shows all of them, newest-first, with no selection on the rating.
+ *
+ * The cards drift continuously from left to right (a marquee) instead of
+ * jumping one page of three at a time. The list is rendered twice and the
+ * animation is reversed, so the loop runs rightwards and never ends.
+ *
+ * It deliberately does NOT honour prefers-reduced-motion: the salon asked for
+ * a strip that always moves on its own. The only thing that stops it is
+ * hovering or tabbing into it, which is there so a card can be read.
  */
 
 const TYPE_LABELS = {
@@ -59,9 +67,7 @@ function QuoteIcon({ className = "w-8 h-8" }) {
 export default function ClientReviews({ reviews = [] }) {
   const [headerRef, headerInView] = useInView();
   const [carouselRef, carouselInView] = useInView();
-  const [currentIndex, setCurrentIndex] = useState(0);
   const [typeFilter, setTypeFilter] = useState("ALL");
-  const intervalRef = useRef(null);
 
   const typeCounts = useMemo(() => {
     const counts = {};
@@ -77,27 +83,17 @@ export default function ClientReviews({ reviews = [] }) {
     ? filtered.reduce((sum, r) => sum + r.rating, 0) / filtered.length
     : 0;
 
-  const totalSlides = Math.max(1, Math.ceil(filtered.length / 3));
+  // Below three reviews the duplicated row would be narrower than the screen
+  // and the loop would show a gap, so those are laid out statically instead.
+  const sliding = filtered.length >= 3;
+  // Seconds per card, so the cards always travel at the same speed whatever
+  // the list length — roughly 100 px/s, slow enough to read a card as it
+  // passes but plainly moving at a glance.
+  const marqueeDuration = filtered.length * 3.5;
 
-  // A new tab always starts from the first slide.
   const chooseType = (type) => {
     setTypeFilter(type);
-    setCurrentIndex(0);
   };
-
-  const goTo = (index) => {
-    setCurrentIndex(index);
-  };
-
-  // Auto-slide. Pointless with a single slide, and the modulo would just keep
-  // resetting state on a timer for nothing.
-  useEffect(() => {
-    if (totalSlides <= 1) return;
-    intervalRef.current = setInterval(() => {
-      setCurrentIndex((prev) => (prev + 1) % totalSlides);
-    }, 4500);
-    return () => clearInterval(intervalRef.current);
-  }, [totalSlides]);
 
   // Hooks above run unconditionally; the guard sits below them. An empty
   // section beats an invented one — on opening day there are no reviews yet.
@@ -173,34 +169,13 @@ export default function ClientReviews({ reviews = [] }) {
           ) : null}
         </div>
 
-        {/* Carousel */}
+        {/* Défilement continu */}
         <div
           ref={carouselRef}
           className={`transition-all duration-700 ease-out delay-200 ${
             carouselInView ? "opacity-100 translate-y-0" : "opacity-0 translate-y-8"
           }`}
         >
-          {/* Desktop: 3 cards per slide */}
-          <div className="overflow-hidden">
-            <div
-              className="flex transition-transform duration-700 ease-out"
-              style={{ transform: `translateX(-${currentIndex * 100}%)` }}
-            >
-              {Array.from({ length: totalSlides }).map((_, slideIndex) => (
-                <div
-                  key={slideIndex}
-                  className="grid min-w-full grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"
-                >
-                  {filtered.slice(slideIndex * 3, slideIndex * 3 + 3).map(
-                    (review) => (
-                      <ReviewCard key={review.id} review={review} />
-                    )
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
           {filtered.length === 0 ? (
             <div className="rounded-2xl bg-white p-10 text-center shadow-sm shadow-black/5">
               <p className="text-[14px] text-ink/60">Pas encore d'avis dans cette catégorie.</p>
@@ -212,23 +187,53 @@ export default function ClientReviews({ reviews = [] }) {
                 Voir tous les avis
               </button>
             </div>
-          ) : null}
-
-          {/* Dots — nothing to navigate between with a single slide */}
-          <div className={`mt-10 flex justify-center gap-2.5 ${totalSlides <= 1 ? "hidden" : ""}`}>
-            {Array.from({ length: totalSlides }).map((_, i) => (
-              <button
-                key={i}
-                onClick={() => goTo(i)}
-                aria-label={`Aller au slide ${i + 1}`}
-                className={`h-2 rounded-full transition-all duration-300 ${
-                  i === currentIndex
-                    ? "w-8 bg-gold"
-                    : "w-2 bg-gold/30 hover:bg-gold/50"
-                }`}
+          ) : sliding ? (
+            <div
+              // A NAMED group: each ReviewCard is itself a `group`, and a plain
+              // `group-hover:` matches any ancestor group — hovering anywhere
+              // on the strip would otherwise fire every card's accent bar.
+              className="group/marquee relative -mx-6 overflow-hidden md:-mx-10 lg:-mx-14"
+            >
+              {/* Both edges fade out, so cards appear and leave rather than
+                  being cut off by the viewport. */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-cream to-transparent md:w-28"
               />
-            ))}
-          </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-cream to-transparent md:w-28"
+              />
+
+              {/* The spacing is padding on each card, not a flex gap: the
+                  animation shifts by exactly half the row, which only lines up
+                  when every item occupies the same width, trailing gap
+                  included. */}
+              <div
+                className="flex w-max py-2 animate-marquee [animation-direction:reverse] group-hover/marquee:[animation-play-state:paused] group-focus-within/marquee:[animation-play-state:paused]"
+                style={{ animationDuration: `${marqueeDuration}s` }}
+              >
+                {[0, 1].map((copy) =>
+                  filtered.map((review) => (
+                    <div
+                      key={`${copy}-${review.id}`}
+                      // The second pass only exists to make the loop seamless.
+                      aria-hidden={copy === 1 ? "true" : undefined}
+                      className="w-[300px] shrink-0 pr-5 sm:w-[360px]"
+                    >
+                      <ReviewCard review={review} />
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto grid max-w-3xl grid-cols-1 gap-5 sm:grid-cols-2">
+              {filtered.map((review) => (
+                <ReviewCard key={review.id} review={review} />
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </section>

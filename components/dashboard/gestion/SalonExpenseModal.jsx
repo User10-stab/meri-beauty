@@ -69,6 +69,7 @@ const PDF_REVIEW_MESSAGES = {
   inconsistent: "Les montants relevés ne permettent pas de confirmer le TTC. Vérifiez la facture.",
   partial: "Certaines pages n’ont pas pu être lues. Vérifiez les montants sur la facture.",
   uncertain: "L’IA n’est pas sûre de certains montants. Vérifiez-les sur la facture.",
+  foreign_currency: "Cette facture semble être dans une autre devise que l’euro : le lecteur intégré ne la convertit pas. Saisissez le montant en euros débité par votre banque.",
 };
 
 // Why the AI reader was not used: the built-in reader filled the form instead.
@@ -91,6 +92,31 @@ function AiFallbackNote({ reason }) {
 
 function formatEuro(value) {
   return new Intl.NumberFormat("fr-BE", { style: "currency", currency: "EUR" }).format(value ?? 0);
+}
+
+function formatAmount(value, currency) {
+  return `${new Intl.NumberFormat("fr-BE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value))} ${currency}`;
+}
+
+/** A non-euro invoice: what was converted, at which ECB rate — or why it could not be. */
+function CurrencyNote({ conversion }) {
+  if (!conversion) return null;
+  const { currency, originalTotal, rate, rateDate, amountEur } = conversion;
+  if (!amountEur) {
+    return (
+      <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+        Facture en {currency} ({formatAmount(originalTotal, currency)}) : le taux de change n’a pas pu être obtenu.
+        Saisissez le montant en euros débité par votre banque.
+      </p>
+    );
+  }
+  return (
+    <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:bg-sky-500/10 dark:text-sky-200">
+      Facture en {currency} : {formatAmount(originalTotal, currency)} = {formatEuro(Number(amountEur))} au taux BCE du{" "}
+      {rateDate.split("-").reverse().join("/")} (1 EUR = {new Intl.NumberFormat("fr-BE", { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(rate)} {currency}).
+      Si votre banque a débité un autre montant en euros, corrigez le montant.
+    </p>
+  );
 }
 
 /**
@@ -163,10 +189,12 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
         setPdf({ status: "error", message: result.message, aiFallback: result.aiFallback });
         return;
       }
-      const { amountTtc, vatRate, supplierName, date, dueDate } = result.data;
+      const { amountTtc, vatRate, supplierName, date, dueDate, note } = result.data;
       setForm((current) => {
         const hasDefaultLabel = current.label === SALON_EXPENSE_CATEGORY_LABELS[current.category];
         const category = current.category === "RENT" && hasDefaultLabel && current.isRecurring ? "OTHER" : current.category;
+        // Replace only a note left by a previous import, never one the user typed.
+        const noteIsImported = !current.note || current.note === current.importedNote;
         return {
           ...current,
           category,
@@ -177,6 +205,8 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
           supplierName: supplierName ?? "",
           date: date ?? "",
           dueDate: dueDate ?? "",
+          note: noteIsImported ? (note ?? "") : current.note,
+          importedNote: noteIsImported ? (note ?? "") : current.importedNote,
           isRecurring: false,
           imported: true,
         };
@@ -201,6 +231,7 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
     setErrors({});
     const payload = { ...form, amountTtc: String(form.amountTtc).replace(",", ".") };
     delete payload.imported;
+    delete payload.importedNote;
     startSaving(async () => {
       const result = isEditing ? await updateSalonExpense(expense.id, payload) : await createSalonExpense(payload);
       if (result.success) {
@@ -272,12 +303,16 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
                 {pdf?.status === "ready" && (
                   <div className="space-y-2 break-words text-sm text-gray-600 dark:text-dark-6">
                     <AiFallbackNote reason={pdf.review?.aiFallback} />
+                    <CurrencyNote conversion={pdf.review?.currency} />
                     <div role="status">
                       <p>{pdf.fileName} · {pdf.review?.ai ? "Lu par l’IA. " : pdf.review?.ocr ? "Lu par OCR. " : ""}Vérifiez les champs préremplis.</p>
                       {pdf.missing.length > 0 && <p>Champs à vérifier : {pdf.missing.join(", ")}.</p>}
                       {pdf.review?.reason && <p className="mt-1 font-medium">{PDF_REVIEW_MESSAGES[pdf.review.reason]}</p>}
                       {pdf.review?.vatMultiple && <p>Plusieurs taux de TVA ont été trouvés. Vérifiez la TVA avant d’ajouter la charge.</p>}
-                    </div>
+                      {pdf.review?.foreignTaxRate != null && (
+                        <p>La facture applique une taxe de {String(pdf.review.foreignTaxRate).replace(".", ",")} %, qui n’est pas un taux belge : choisissez le taux de TVA.</p>
+                      )}
+                      {pdf.review?.currencyAssumed && <p>La devise n’est pas indiquée sur la facture : le montant est supposé en euros.</p>}                    </div>
                     {pdf.review?.candidates.length > 0 && (
                       <div className="rounded-lg border border-gray-200 px-3 py-2 dark:border-dark-3">
                         <p className="font-medium">

@@ -57,7 +57,7 @@ const gestionReport = {
     { month: "2026-09", revenueHt: 9744.44, revenueTtc: 10740.73, revenueVat: 996.29, costHt: 1071.17, grossMarginHt: 8673.27, chargesHt: 1700, cashExpenses: 1, netProfitHt: 6972.27 },
   ],
   expenses: [
-    { id: "e1", category: "RENT", categoryLabel: "Loyer du salon", label: "Loyer du salon", amountTtc: 1700, vatRate: 0, date: new Date(2026, 8, 1), isRecurring: true, endDate: null, periodAmountTtc: 1700, periodAmountHt: 1700 },
+    { id: "e1", category: "RENT", categoryLabel: "Loyer du salon", label: "Loyer du salon", amountTtc: 1700, vatRate: 0, date: new Date(2026, 8, 1), isRecurring: true, endDate: null, periodAmountTtc: 1700, periodAmountHt: 1700, periodVat: 0 },
   ],
   cashExpenses: [{ id: "m1", pieceNumber: "D0001", label: "Sacs", occurredAt: new Date(2026, 8, 5), amount: 1 }],
 };
@@ -126,10 +126,11 @@ describe("Gestion exports", () => {
     expect(synth.getColumn(1).values.some((v) => String(v ?? "").includes("Écart"))).toBe(false);
     // A monthly rent on the period counts in full (no prorata). Columns:
     // Type, Libellé, Nature, Fournisseur, Période, Montant TTC, TVA,
-    // Sur la période TTC, Sur la période HT, Déduit — 0 % VAT, so HT = TTC.
+    // Sur la période TTC, Montant TVA, Sur la période HT, Déduit — 0 % VAT, so HT = TTC.
     const rent = findRow(workbook.getWorksheet("Charges du salon"), "Loyer du salon");
     expect(rent.getCell(8).value).toBe(1700);
-    expect(rent.getCell(9).value).toBe(1700);
+    expect(rent.getCell(9).value).toBe(0);
+    expect(rent.getCell(10).value).toBe(1700);
   });
 
   it("the PDF renders", async () => {

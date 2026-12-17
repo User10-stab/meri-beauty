@@ -344,11 +344,22 @@ describe("normalizeRecettesParams — a hand-edited query string cannot widen th
     expect(spanDays).toBeLessThanOrEqual(MAX_RANGE_DAYS + 1);
   });
 
-  test("an inverted range resets both ends rather than querying backwards", () => {
-    const def = normalizeRecettesParams({});
+  test("an inverted range is swapped rather than querying backwards", () => {
     const { from, to } = normalizeRecettesParams({ from: "2026-08-31", to: "2026-08-01" });
-    expect(from).toBe(def.from);
-    expect(to).toBe(def.to);
+    expect(from).toBe("2026-08-01");
+    expect(to).toBe("2026-08-31");
+  });
+
+  test("a 13-month period is kept as asked (Gestion 01/01/2025 → 31/01/2026)", () => {
+    const { from, to } = normalizeRecettesParams({ from: "2025-01-01", to: "2026-01-31" });
+    expect(from).toBe("2025-01-01");
+    expect(to).toBe("2026-01-31");
+  });
+
+  test("a year typed halfway (« 0002 ») is ignored, not queried", () => {
+    const def = normalizeRecettesParams({});
+    expect(normalizeRecettesParams({ from: "0002-01-01" }).from).toBe(def.from);
+    expect(normalizeRecettesParams({ from: "1999-12-31" }).from).toBe(def.from);
   });
 
   test("the end of the range includes its whole day", () => {

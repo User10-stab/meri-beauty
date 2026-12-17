@@ -157,7 +157,7 @@ function downloadGestionCsv(data) {
       m.netProfitHt ?? "",
     ]),
     [],
-    ["Charges du salon", "Type", "Nature", "Fournisseur", "Période", "Montant TTC (€)", "TVA (%)", "Sur la période HT (€)", "Déduit du bénéfice"],
+    ["Charges du salon", "Type", "Nature", "Fournisseur", "Période", "Montant TTC (€)", "TVA (%)", "Montant TVA (€)", "Sur la période HT (€)", "Déduit du bénéfice"],
     ...expenses.map((e) => [
       e.label,
       e.categoryLabel,
@@ -166,6 +166,7 @@ function downloadGestionCsv(data) {
       describePeriod(e),
       e.amountTtc,
       e.vatRate,
+      e.periodVat,
       e.periodAmountHt,
       e.deductible ? "Oui" : "Non (achat de stock)",
     ]),
@@ -943,6 +944,7 @@ function ExpenseTable({ title, kind, expenses, total, emptyText, deducted = true
               <TableHead>Date / période</TableHead>
               <TableHead className="text-right">Montant TTC</TableHead>
               <TableHead className="text-right">TVA</TableHead>
+              <TableHead className="text-right">Montant TVA</TableHead>
               <TableHead className="text-right">Sur la période (HT)</TableHead>
               <TableHead className="w-20 print:hidden" />
             </TableRow>
@@ -983,6 +985,9 @@ function ExpenseTable({ title, kind, expenses, total, emptyText, deducted = true
                 <TableCell className="text-right tabular-nums">
                   {formatRate(expense.vatRate)}
                 </TableCell>
+                <TableCell className="text-right tabular-nums text-gray-600 dark:text-dark-6" title="TVA payée sur la période (TTC − HT)">
+                  {formatEuro(expense.periodVat ?? 0)}
+                </TableCell>
                 {expense.deductible ? (
                   <TableCell className={`text-right font-semibold tabular-nums ${NEGATIVE}`}>
                     −{formatEuro(expense.periodAmountHt)}
@@ -1007,6 +1012,9 @@ function ExpenseTable({ title, kind, expenses, total, emptyText, deducted = true
             ))}
             <TableRow className="border-t-2 border-stroke bg-neutral-50 font-semibold dark:border-dark-3 dark:bg-dark-2">
               <TableCell colSpan={5}>Total {title.split(" (")[0].toLowerCase()}</TableCell>
+              <TableCell className="text-right tabular-nums text-gray-600 dark:text-dark-6">
+                {formatEuro(Math.round(expenses.reduce((sum, e) => sum + (e.periodVat ?? 0), 0) * 100) / 100)}
+              </TableCell>
               {deducted ? (
                 <TableCell className={`text-right tabular-nums ${total ? NEGATIVE : ""}`}>
                   {total ? "−" : ""}

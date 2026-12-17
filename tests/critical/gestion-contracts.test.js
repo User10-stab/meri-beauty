@@ -294,6 +294,9 @@ describe("buildGestionReport", () => {
 
     const stock = report.expenses.find((e) => e.id === "e3");
     expect(stock).toMatchObject({ kind: "STOCK_PURCHASE", deductible: false, supplierName: "Beauté Pro", periodAmountHt: 500 });
+    // « Montant TVA » column: VAT paid on the charge over the period (TTC − HT).
+    expect(stock.periodVat).toBe(105);
+    expect(report.expenses.find((e) => e.id === "e1").periodVat).toBe(0);
   });
 
   it("reconciles VAT and compares sales, stock invoices and estimated charges in HT for the period", async () => {

@@ -230,6 +230,7 @@ export function GestionDocument({ report }) {
             { key: "period", label: "Date / période", flex: 1.6 },
             { key: "ttc", label: "Montant TTC", align: "right" },
             { key: "vat", label: "TVA", align: "right", flex: 0.5 },
+            { key: "vatAmount", label: "Montant TVA", align: "right", flex: 0.9 },
             { key: "ht", label: "Sur la période (HT)", align: "right", flex: 1.2 },
           ]}
           rows={expenses.map((e) => ({
@@ -241,9 +242,15 @@ export function GestionDocument({ report }) {
             period: expensePeriod(e),
             ttc: `${money(e.amountTtc)}${e.isRecurring ? " /mois" : ""}`,
             vat: `${e.vatRate} %`,
+            vatAmount: money(e.periodVat ?? 0),
             ht: e.deductible ? money(-e.periodAmountHt) : money(e.periodAmountHt),
           }))}
-          total={{ category: "Total déduit", ttc: money(summary.chargesTtc), ht: money(-summary.chargesHt) }}
+          total={{
+            category: "Total déduit",
+            ttc: money(summary.chargesTtc),
+            vatAmount: money(Math.round((summary.chargesTtc - summary.chargesHt) * 100) / 100),
+            ht: money(-summary.chargesHt),
+          }}
         />
 
         <SectionTitle>Dépenses de caisse</SectionTitle>

@@ -628,6 +628,11 @@ export function GestionClient({ data }) {
       {modal.open && (
         <SalonExpenseModal
           expense={modal.expense}
+          period={{ from: filters.from, to: filters.to }}
+          onShowPeriod={(from, to) => {
+            const params = new URLSearchParams({ from, to, category: filters.category, topBy });
+            startRefresh(() => router.push(`/dashboard/gestion?${params.toString()}`, { scroll: false }));
+          }}
           onClose={() => setModal({ open: false, expense: null })}
           onSaved={() => {
             setModal({ open: false, expense: null });

@@ -9,6 +9,7 @@ import {
   RECETTES_CATEGORY_LABELS,
   METHOD_LABELS,
 } from "@/lib/livre-de-recettes/filters";
+import { buildFilterQuery } from "@/lib/livre-de-recettes/filter-query";
 
 const INPUT_CLASS =
   "rounded-[7px] border border-stroke bg-transparent px-3 py-2 text-sm outline-none focus:border-primary dark:border-dark-3 dark:bg-dark-2 dark:text-white";
@@ -33,14 +34,23 @@ function isPlausible(value, type) {
 function DateField({ id, type = "date", value, min, max, onApply }) {
   const [draft, setDraft] = useState(value);
   const timer = useRef(null);
+  // Last value sent and not yet shown by the server: leaving the field while the page
+  // reloads must not send the same change a second time.
+  const sent = useRef(null);
 
   // The server answered (or another field changed the period): show what is really applied.
-  useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    setDraft(value);
+    sent.current = null;
+  }, [value]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   function apply(next) {
     clearTimeout(timer.current);
-    if (isPlausible(next, type) && next !== value) onApply(next);
+    if (isPlausible(next, type) && next !== value && next !== sent.current) {
+      sent.current = next;
+      onApply(next);
+    }
   }
 
   return (
@@ -119,15 +129,24 @@ export function RecettesFilterBar({ filters, basePath = "/dashboard/livre-de-rec
     setParams({ to: toDateOnlyString(lastDay) });
   }
 
-  function setParams(next) {
-    const params = new URLSearchParams(searchParams.toString());
-    for (const [key, value] of Object.entries(next)) {
-      if (value && value !== "ALL") params.set(key, String(value));
-      else params.delete(key);
-    }
+  // The query of a change still being rendered by the server. Two quick changes (« Du » then
+  // « Au ») used to be built from the URL on screen, so the second one dropped the first.
+  const requested = useRef(null);
+  const currentQuery = searchParams.toString();
+  useEffect(() => {
+    // Every change has been rendered (or the user went back/forward): the URL is the truth again.
+    if (!pending || requested.current === currentQuery) requested.current = null;
+  }, [pending, currentQuery]);
+
+  function navigate(query) {
+    requested.current = query;
     startTransition(() => {
-      router.push(`${basePath}?${params.toString()}`, { scroll: false });
+      router.push(query ? `${basePath}?${query}` : basePath, { scroll: false });
     });
+  }
+
+  function setParams(next) {
+    navigate(buildFilterQuery(requested.current ?? currentQuery, next));
   }
 
   const hasFilters = method !== "ALL" || category !== "ALL" || Boolean(searchParams.get("from")) || Boolean(searchParams.get("to"));
@@ -232,7 +251,7 @@ export function RecettesFilterBar({ filters, basePath = "/dashboard/livre-de-rec
         {hasFilters && (
           <button
             type="button"
-            onClick={() => startTransition(() => router.push(basePath, { scroll: false }))}
+            onClick={() => navigate("")}
             className="inline-flex items-center gap-1.5 rounded-[7px] border border-stroke px-3 py-2 text-sm font-semibold text-gray-500 hover:border-primary hover:text-primary dark:border-dark-3 dark:text-dark-6"
           >
             <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />

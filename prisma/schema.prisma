@@ -2592,7 +2592,7 @@ model SalonExpense {
   label     String
   amountTtc Decimal              @db.Decimal(10, 2)
   vatRate   Decimal              @default(21) @db.Decimal(4, 2)
-  vatDeductionRate Decimal?      @db.Decimal(5, 2) // null = part récupérable à confirmer
+  vatDeductionRate Decimal?      @db.Decimal(5, 2) // no longer used (field removed 2026-12-17), kept for old rows
 
   date        DateTime
   dueDate     DateTime? @db.Date

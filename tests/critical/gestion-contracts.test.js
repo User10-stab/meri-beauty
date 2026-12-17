@@ -51,17 +51,11 @@ describe("parseSalonExpenseInput", () => {
       .toMatchObject({ dueDate: expect.any(String), vatRate: expect.any(String) });
   });
 
-  it("distinguishes VAT deduction pending confirmation from a confirmed zero or partial rate", () => {
+  it("no longer reads or stores a recoverable VAT share", () => {
     const invoice = { category: "OTHER", label: "Facture", amountTtc: "121", vatRate: 21, date: "2026-12-15" };
-    expect(parseSalonExpenseInput(invoice).data).not.toHaveProperty("vatDeductionRate");
-    for (const [input, stored] of [["", null], ["0", 0], ["37,50", 37.5], ["100", 100]]) {
-      expect(parseSalonExpenseInput({ ...invoice, vatDeductionRate: input }).data.vatDeductionRate).toBe(stored);
-    }
-    for (const input of ["100,01", "15,123", -1, [10]]) {
-      expect(parseSalonExpenseInput({ ...invoice, vatDeductionRate: input }).errors.vatDeductionRate).toBeDefined();
-    }
-    expect(parseSalonExpenseInput({ ...invoice, kind: "ESTIMATE", vatDeductionRate: 100 }).data.vatDeductionRate).toBeNull();
-    expect(parseSalonExpenseInput({ ...invoice, vatRate: 0, vatDeductionRate: 100 }).data.vatDeductionRate).toBeNull();
+    const { data, errors } = parseSalonExpenseInput({ ...invoice, vatDeductionRate: "50" });
+    expect(errors).toBeUndefined();
+    expect(data).not.toHaveProperty("vatDeductionRate");
   });
 
   it("never deducts a stock purchase from the profit (it is already in the cost of goods sold)", () => {
@@ -323,9 +317,9 @@ describe("buildGestionReport", () => {
 
     expect(summary).toMatchObject({ revenueHt: 900, revenueVat: 189, stockPurchasesHt: 200, chargesEstimatedHt: 50 });
     expect(summary.periodComparison).toEqual({
-      supplierVat: 102, recoverableVat: 63, unconfirmedVat: 6, estimatedVatBalance: 126, vatBalance: 87, differenceHt: 650,
+      supplierVat: 102, vatBalance: 87, differenceHt: 650,
     });
-    expect(expenses.find((entry) => entry.id === "legacy").vatDeductionRate).toBeNull();
+    expect(expenses.find((entry) => entry.id === "legacy")).not.toHaveProperty("vatDeductionRate");
     const filtered = await buildGestionReport(client, { ...params, category: "APPOINTMENT" });
     expect(filtered.summary.periodComparison).toBeNull();
   });

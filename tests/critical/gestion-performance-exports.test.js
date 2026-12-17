@@ -50,7 +50,7 @@ const gestionReport = {
     itemsWithoutCost: 2,
     productsWithoutCost: [{ variantId: "v1", productId: "p1", productName: "SOLDE MABON", variantName: null, quantity: 2, orderNumbers: [51, 52] }],
     chargesByCategory: [],
-    periodComparison: { supplierVat: 42, recoverableVat: 21, unconfirmedVat: 0, estimatedVatBalance: 975.29, vatBalance: 954.29, differenceHt: 9419.44 },
+    periodComparison: { supplierVat: 42, vatBalance: 954.29, differenceHt: 9419.44 },
   },
   categories: [{ category: "ORDER", label: "Boutique", count: 3, revenueHt: 9744.44, revenueTtc: 10740.73, costHt: 1071.17, marginHt: 8673.27, marginRate: 89 }],
   months: [

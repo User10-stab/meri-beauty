@@ -982,11 +982,6 @@ function ExpenseTable({ title, kind, expenses, total, emptyText, deducted = true
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {formatRate(expense.vatRate)}
-                  {expense.kind !== "ESTIMATE" && expense.vatRate > 0 && (
-                    <span className="block text-xs text-gray-500 dark:text-dark-6">
-                      {expense.vatDeductionRate == null ? "À confirmer" : `${formatRate(expense.vatDeductionRate)} récupérable`}
-                    </span>
-                  )}
                 </TableCell>
                 {expense.deductible ? (
                   <TableCell className={`text-right font-semibold tabular-nums ${NEGATIVE}`}>

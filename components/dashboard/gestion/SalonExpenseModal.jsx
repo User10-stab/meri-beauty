@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { FileUp, X, Loader2 } from "lucide-react";
+import { CheckCircle2, FileText, FileUp, X, Loader2 } from "lucide-react";
 import { createSalonExpense, readSalonExpenseInvoicePdf, updateSalonExpense } from "@/actions/dashboard/gestion";
 import {
   SALON_EXPENSE_CATEGORIES,
@@ -10,6 +10,7 @@ import {
   SALON_EXPENSE_VAT_RATES,
 } from "@/lib/gestion/expenses";
 import { calculateVatTotals } from "@/lib/tax-policy";
+import { chargeOutsidePeriod } from "@/lib/gestion/charge-period";
 
 function toDateInput(value) {
   if (!value) return "";
@@ -119,6 +120,152 @@ function CurrencyNote({ conversion }) {
   );
 }
 
+// What the reader is doing, shown in turn while a PDF is read (it takes a few seconds).
+const READING_STEPS = [
+  "Ouverture du PDF…",
+  "Lecture de la facture par l’IA…",
+  "Repérage du fournisseur et des dates…",
+  "Vérification des totaux HT, TVA et TTC…",
+  "Conversion en euros si besoin…",
+];
+
+/**
+ * The invoice PDF drop zone. It reacts as soon as a file is dragged over it
+ * (glowing border, bouncing document), shows the reading in progress, then a
+ * check mark or a shake. Every animation is motion-safe: a user who asked
+ * their system for reduced motion gets the same states without movement.
+ */
+function InvoiceDropZone({ status, fileName, disabled, onFiles }) {
+  const [dragging, setDragging] = useState(false);
+  const [step, setStep] = useState(0);
+  // dragenter/dragleave fire for every child element: count them to know when the file really left.
+  const depth = useRef(0);
+  const reading = status === "pending";
+
+  useEffect(() => {
+    if (!reading) return undefined;
+    setStep(0);
+    const timer = setInterval(() => setStep((current) => Math.min(current + 1, READING_STEPS.length - 1)), 2200);
+    return () => clearInterval(timer);
+  }, [reading]);
+
+  const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  const active = dragging && !disabled;
+
+  return (
+    <label
+      aria-busy={reading}
+      className={[
+        "group relative block overflow-hidden rounded-xl px-4 transition-all duration-300 ease-out",
+        "focus-within:ring-2 focus-within:ring-[#2f3a2e]/30",
+        reading ? "cursor-progress py-4" : disabled ? "cursor-not-allowed py-3" : "cursor-pointer py-3",
+        active
+          ? "scale-[1.02] bg-[#2f3a2e]/[0.06] motion-safe:animate-invoice-glow dark:bg-white/5"
+          : reading
+            ? "bg-neutral-50 dark:bg-dark-2"
+            : "hover:bg-gray-50 hover:shadow-sm dark:hover:bg-dark-2",
+        status === "error" && !active ? "motion-safe:animate-invoice-shake" : "",
+      ].join(" ")}
+      onDragEnter={(event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        depth.current += 1;
+        setDragging(true);
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = disabled ? "none" : "copy";
+      }}
+      onDragLeave={() => {
+        depth.current = Math.max(0, depth.current - 1);
+        if (depth.current === 0) setDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        depth.current = 0;
+        setDragging(false);
+        onFiles(event.dataTransfer.files);
+      }}
+    >
+      {/* Border: dashed at rest, « marching » and dark while a file hovers over the zone. */}
+      <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+        <rect
+          x="1" y="1" rx="11" ry="11"
+          style={{ width: "calc(100% - 2px)", height: "calc(100% - 2px)" }}
+          fill="none"
+          strokeWidth={active ? 2 : 1.5}
+          strokeDasharray={reading ? "0" : "6 3"}
+          className={[
+            "transition-colors duration-300",
+            active ? "stroke-[#2f3a2e] motion-safe:animate-invoice-march dark:stroke-white"
+              : reading ? "stroke-[#2f3a2e]/25 dark:stroke-white/20"
+                : status === "ready" ? "stroke-emerald-400"
+                  : status === "error" ? "stroke-red-300"
+                    : "stroke-gray-300 group-hover:stroke-gray-400 dark:stroke-dark-3",
+          ].join(" ")}
+        />
+      </svg>
+
+      <input
+        type="file"
+        accept="application/pdf,.pdf"
+        className="sr-only"
+        disabled={disabled}
+        onChange={(event) => {
+          onFiles(event.currentTarget.files);
+          event.currentTarget.value = "";
+        }}
+      />
+
+      {reading ? (
+        <span className="relative flex items-center gap-4" role="status">
+          {/* A page being scanned. */}
+          <span className="relative flex h-12 w-10 shrink-0 items-center justify-center rounded-md border border-[#2f3a2e]/20 bg-white shadow-sm dark:border-white/20 dark:bg-dark">
+            <FileText size={20} className="text-[#2f3a2e]/70 dark:text-white/70" />
+            <span className="absolute inset-x-1 top-[10%] h-0.5 rounded-full bg-emerald-500 shadow-[0_0_8px_2px_rgba(16,185,129,0.55)] motion-safe:animate-invoice-scan" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-gray-800 dark:text-white">{fileName}</span>
+            <span key={step} className="mt-0.5 block text-xs text-gray-500 motion-safe:animate-invoice-fade dark:text-dark-6">
+              {READING_STEPS[step]}
+            </span>
+            <span className="mt-2 block h-1 overflow-hidden rounded-full bg-[#2f3a2e]/10 dark:bg-white/10">
+              <span className="block h-full w-2/5 rounded-full bg-gradient-to-r from-[#2f3a2e]/40 via-[#2f3a2e] to-[#2f3a2e]/40 motion-safe:animate-invoice-progress dark:from-white/40 dark:via-white dark:to-white/40" />
+            </span>
+          </span>
+        </span>
+      ) : (
+        <span className="relative flex items-center gap-3 text-sm text-gray-700 dark:text-white">
+          <span
+            className={[
+              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors duration-300",
+              active ? "bg-[#2f3a2e] text-white dark:bg-white dark:text-[#2f3a2e]"
+                : status === "ready" ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10"
+                  : "bg-gray-100 text-gray-600 group-hover:bg-gray-200 dark:bg-dark-2 dark:text-dark-6",
+            ].join(" ")}
+          >
+            {active ? (
+              <FileText size={18} className="motion-safe:animate-invoice-bob" />
+            ) : status === "ready" ? (
+              <CheckCircle2 key={fileName} size={18} className="motion-safe:animate-invoice-pop" />
+            ) : (
+              <FileUp size={18} className="transition-transform duration-300 group-hover:-translate-y-0.5" />
+            )}
+          </span>
+          <span className="min-w-0">
+            <span className="block font-medium">
+              {active ? "Lâchez la facture ici" : status === "ready" ? "Facture lue — déposer une autre facture" : "Déposer ou choisir une facture PDF"}
+            </span>
+            <span className="block text-xs text-gray-500 dark:text-dark-6">
+              {active ? "Elle sera lue automatiquement" : "PDF texte ou scanné · 5 Mo maximum"}
+            </span>
+          </span>
+        </span>
+      )}
+    </label>
+  );
+}
+
 /**
  * Add or edit one of the salon's running costs. A monthly charge (loyer,
  * abonnement internet…) is entered once and counts every month until its end
@@ -126,7 +273,7 @@ function CurrencyNote({ conversion }) {
  *
  * @param {{ expense: object|null, onClose: () => void, onSaved: () => void }} props
  */
-export function SalonExpenseModal({ expense, onClose, onSaved }) {
+export function SalonExpenseModal({ expense, period, onClose, onSaved, onShowPeriod }) {
   const isEditing = Boolean(expense);
   const [saving, startSaving] = useTransition();
   const [form, setForm] = useState(() => {
@@ -235,7 +382,17 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
     startSaving(async () => {
       const result = isEditing ? await updateSalonExpense(expense.id, payload) : await createSalonExpense(payload);
       if (result.success) {
-        toast.success(result.message);
+        // A charge dated outside the period on screen is saved but not listed: say so, and offer its month.
+        const outside = period ? chargeOutsidePeriod(form, period) : null;
+        if (outside) {
+          toast.success(result.message, {
+            description: outside.description,
+            duration: 12_000,
+            action: onShowPeriod ? { label: `Voir ${outside.monthLabel}`, onClick: () => onShowPeriod(outside.from, outside.to) } : undefined,
+          });
+        } else {
+          toast.success(result.message);
+        }
         onSaved();
       } else {
         toast.error(result.message);
@@ -251,6 +408,9 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
       aria-labelledby="salon-expense-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm print:hidden"
       onClick={(event) => event.target === event.currentTarget && onClose()}
+      // A PDF dropped just next to the zone must not make the browser open it (and lose the form).
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => event.preventDefault()}
     >
       <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl dark:bg-gray-dark">
         <div className="flex shrink-0 items-center justify-between px-6 pb-4 pt-6">
@@ -266,34 +426,12 @@ export function SalonExpenseModal({ expense, onClose, onSaved }) {
           <div className="min-h-0 space-y-4 overflow-y-auto px-6 pb-4">
             {!isEditing && (
               <div className="space-y-2">
-                <label
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-gray-300 px-4 py-3 text-sm text-gray-700 hover:bg-gray-50 focus-within:ring-2 focus-within:ring-[#2f3a2e]/30 dark:border-dark-3 dark:text-white dark:hover:bg-dark-2"
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = readingPdf || saving ? "none" : "copy";
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    void importInvoice(event.dataTransfer.files);
-                  }}
-                >
-                  <input
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    className="sr-only"
-                    disabled={readingPdf || saving}
-                    onChange={(event) => {
-                      void importInvoice(event.currentTarget.files);
-                      event.currentTarget.value = "";
-                    }}
-                  />
-                  {readingPdf ? <Loader2 size={18} className="shrink-0 animate-spin" /> : <FileUp size={18} className="shrink-0" />}
-                  <span className="min-w-0">
-                    <span className="block font-medium">Déposer ou choisir une facture PDF</span>
-                    <span className="block text-xs text-gray-500 dark:text-dark-6">PDF texte ou scanné · 5 Mo maximum</span>
-                  </span>
-                </label>
-                {readingPdf && <p className="text-sm text-gray-600 dark:text-dark-6" role="status">Lecture de la facture… Un scan peut prendre quelques secondes.</p>}
+                <InvoiceDropZone
+                  status={pdf?.status ?? "idle"}
+                  fileName={pdf?.fileName}
+                  disabled={readingPdf || saving}
+                  onFiles={(files) => void importInvoice(files)}
+                />
                 {pdf?.status === "error" && (
                   <div className="space-y-2">
                     <AiFallbackNote reason={pdf.aiFallback} />
